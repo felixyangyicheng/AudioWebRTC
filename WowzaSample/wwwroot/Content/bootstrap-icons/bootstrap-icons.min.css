@@ -1,0 +1,30 @@
+/*!
+ * bootstrap-icons subset — only the 6 glyphs this app uses
+ * (bootstrap-icons 1.13.1, MIT: x=— mic f490, mic-mute-fill f48e,
+ * telephone-fill f5b4, telephone-x-fill f5bf, person-fill f4da,
+ * people-fill f4cf). Regenerate with fontTools when adding icons.
+ */
+@font-face {
+  font-family: "bootstrap-icons";
+  src: url("./fonts/bootstrap-icons.woff2") format("woff2");
+  font-weight: normal;
+  font-style: normal;
+}
+
+[class^="bi-"]::before,
+[class*=" bi-"]::before {
+  display: inline-block;
+  font-family: bootstrap-icons !important;
+  font-style: normal;
+  font-weight: normal !important;
+  line-height: 1;
+  vertical-align: -.125em;
+  -webkit-font-smoothing: antialiased;
+}
+
+.bi-mic::before { content: "\f490"; }
+.bi-mic-mute-fill::before { content: "\f48e"; }
+.bi-telephone-fill::before { content: "\f5b4"; }
+.bi-telephone-x-fill::before { content: "\f5bf"; }
+.bi-person-fill::before { content: "\f4da"; }
+.bi-people-fill::before { content: "\f4cf"; }

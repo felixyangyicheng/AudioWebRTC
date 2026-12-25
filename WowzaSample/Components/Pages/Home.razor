@@ -34,13 +34,13 @@
             @if (Session.Phase == CallPhase.InCall)
             {
                 <button class="btn @(Session.Muted ? "btn-warning" : "btn-default")" @onclick="Session.ToggleMuteAsync">
-                    <i class="@(Session.Muted ? "icon-mic-2" : "icon-mic")"></i>
+                    <i class="bi @(Session.Muted ? "bi-mic-mute-fill" : "bi-mic")"></i>
                     @(Session.Muted ? "Unmute" : "Mute")
                 </button>
             }
             <button class="btn btn-danger" @onclick="Session.HangUpAsync"
                     disabled="@(Session.Phase == CallPhase.Idle)">
-                <i class="icon-phone-hang-up"></i> Hang Up
+                <i class="bi bi-telephone-x-fill"></i> Hang Up
             </button>
         </div>
 
@@ -72,10 +72,10 @@
                     @foreach (var user in Session.Users)
                     {
                         var isMe = user.ConnectionId == Session.MyConnectionId;
-                        <li class="user-item @(isMe ? "me" : "")"
+                        <li @key="user.ConnectionId" class="user-item @(isMe ? "me" : "")"
                             @onclick="() => Session.CallAsync(user)"
                             style="cursor: @(isMe || Session.Phase != CallPhase.Idle ? "default" : "pointer")">
-                            <i class="@(isMe ? "icon-user" : (user.InCall ? "icon-phone-3" : "icon-phone-4"))"></i>
+                            <i class="bi @(isMe || !user.InCall ? "bi-person-fill" : "bi-people-fill")"></i>
                             @user.Username
                             <span class="badge @(user.InCall ? "badge-warning" : "badge-success")">
                                 @(isMe ? "Me" : (user.InCall ? "In Call" : "Available"))

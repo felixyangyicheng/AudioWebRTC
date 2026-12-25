@@ -4,8 +4,11 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <base href="/" />
-    <link href="Content/icomoon/style.css" rel="stylesheet" />
+    @* Perf P13: bootstrap-icons subset (980-byte woff2, 6 glyphs) replaces the
+       icomoon font (45 KB + 8 KB css) whose classes were never rendered.
+       Bootstrap 3 layout/css is still in use (btn/modal/well/navbar). *@
     <link href="Content/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
+    <link href="Content/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet" />
     <link href="Content/Site.css" rel="stylesheet" />
     @* Perf P9: prerender off app-wide — this app's first meaningful state
        (mic + SignalR + user list) requires the circuit anyway; SSR of the
