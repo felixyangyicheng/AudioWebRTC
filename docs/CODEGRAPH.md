@@ -219,6 +219,24 @@ Startup/Startup.Endpoints.cs  ← MapAppEndpoints  /Hubs/WebRTCHub + Razor compo
 | 路径 | 状态 |
 |---|---|
 | `Scripts/signalingBridge.js` · `Scripts/webrtcInterop.js` | ✅ 在用（ES 模块，按需 import） |
-| `lib/signalr.min.js` | ✅ 在用（App.razor 引入 UMD 全局） |
+| `lib/signalr.min.js` | ✅ 在用（**@microsoft/signalr 3.1.31** UMD 全局，App.razor 引入） |
+| `lib/msgpack5.min.js` + `lib/signalr-protocol-msgpack.min.js` | ✅ 在用（MessagePack 协议，3.1.31；bridge 特性检测，失败自动回退 JSON） |
 | `Content/bootstrap/css` + `Content/icomoon` + `Content/Site.css` | ✅ 在用（样式/图标） |
+| `Content/icomoon/fonts/icomoon.woff2` | ✅ 在用（**7 字形子集**，1.2 KB；woff 为旧浏览器回退） |
 | ~~lib/jquery · lib/bootstrap · adapter.js · utilsRTC.js · 非min signalr~~ | 🗑 已删除（提交 8334e4f，−2.8 MB） |
+
+## 9. 性能要点速览（P1–P9 已落地）
+
+| # | 位置 | 手段 |
+|---|---|---|
+| P1 | `CallTimer.razor` | 秒级计时自渲染组件，circuit 不再每秒整页重渲染 |
+| P2 | `UserListBroadcaster` | updateUserList 100 ms 合并窗口，突发状态变更 → 1 帧广播 |
+| P3 | `MapStaticAssets()` | 预压缩（gzip/br）+ publish 指纹不可变缓存（signalr.min.js 传输 69→16 KB） |
+| P4 | `icomoon.woff2` 子集 | 仅 7 个字形：17.1 KB woff → 1.2 KB woff2 |
+| P5 | `CallRegistry._callIndex` | connId→UserCall 索引：busy/同线/挂断检查 O(1) |
+| P6 | MessagePack 协议 | 帧二进制化，SDP 免转义（`appConfig.useMessagePack=false` 可关；缺 bundle 自动回退 JSON） |
+| P7 | WS-only + skipNegotiation | negotiate 只列 WebSockets；连接省一次往返；keepAlive 15s / clientTimeout 60s |
+| P8 | `webrtcInterop.js` | 显式 AEC/NS/AGC + Opus maxAudioBitrate 32 kbps |
+| P9 | `App.razor` | 关 SSR 预渲染（首屏 8.6→5.7 KB，少一轮渲染） |
+
+待做：P10 AudioContext 单例 · P11 signalr 延迟加载 · P12 非-trickle 候选 · P13 用户列表 `@key` · P15 分布式 CallRegistry · P16 Auto/WASM。
