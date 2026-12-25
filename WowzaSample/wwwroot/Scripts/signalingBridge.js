@@ -14,7 +14,11 @@ export async function start(hubUrl, ref, username) {
     dotNetRef = ref;
 
     var builder = new signalR.HubConnectionBuilder()
-        .withUrl(hubUrl)
+        .withUrl(hubUrl, {
+            // Perf P7: server is WebSockets-only — skip the negotiate round-trip.
+            skipNegotiation: true,
+            transport: signalR.HttpTransportType.WebSockets,
+        })
         .withAutomaticReconnect()
         .configureLogging(signalR.LogLevel.Warning);
 

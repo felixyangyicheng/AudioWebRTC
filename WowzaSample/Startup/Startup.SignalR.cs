@@ -7,7 +7,14 @@ internal static partial class AppConfiguration
         // so broadcast fan-out (updateUserList / incomingCall / ...) works across
         // multiple app instances. Note: hub domain state (CallRegistry) is still
         // per-process; move it to a distributed store before scaling out writes.
-        var signalr = builder.Services.AddSignalR();
+        // Perf P7: faster dead-connection detection with a tolerant client
+        // timeout for mobile networks (default 30/30 s churns reconnects that
+        // 15/60 s survives).
+        var signalr = builder.Services.AddSignalR(o =>
+        {
+            o.KeepAliveInterval = TimeSpan.FromSeconds(15);
+            o.ClientTimeoutInterval = TimeSpan.FromSeconds(60);
+        });
 
         // MessagePack protocol support (perf P6): the browser bridge selects it
         // via handshake; it feature-detects and falls back to JSON if the JS
