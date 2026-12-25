@@ -8,7 +8,7 @@
             <div class="modal-content">
                 <div class="modal-header" style="background:#5bc0de; color:#fff;">
                     <h4>
-                        <i class="icon-phone-3" style="animation: pulse 1s infinite;"></i>
+                        <i class="icon-phone-3 ring-icon"></i>
                         Incoming Call
                     </h4>
                 </div>
@@ -28,13 +28,6 @@
         </div>
     </div>
 }
-
-<style>
-    @@keyframes pulse {
-        0%, 100% { opacity: 1; }
-        50% { opacity: 0.3; }
-    }
-</style>
 
 @code {
     [Parameter] public bool Visible { get; set; }

@@ -1,0 +1,71 @@
+/* Scoped styles for Home.razor (connection bar, status dots, user list). */
+
+.connection-bar {
+    padding: 6px 12px;
+    font-size: 13px;
+    text-align: center;
+    transition: background 0.3s, color 0.3s;
+}
+
+.connection-bar.connected { background: #dff0d8; color: #3c763d; }
+.connection-bar.reconnecting { background: #fcf8e3; color: #8a6d3b; }
+.connection-bar.disconnected { background: #f2dede; color: #a94442; }
+.connection-bar.initializing { background: #d9edf7; color: #31708f; }
+
+.status-section { margin-bottom: 8px; }
+
+.status-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 0;
+    font-size: 13px;
+}
+
+.status-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    display: inline-block;
+}
+
+.status-dot.green { background: #5cb85c; }
+.status-dot.yellow { background: #f0ad4e; animation: pulse 1s infinite; }
+.status-dot.red { background: #e74c3c; }
+.status-dot.blue { background: #3498db; animation: pulse 1s infinite; }
+
+.spinner {
+    display: inline-block;
+    width: 16px;
+    height: 16px;
+    border: 2px solid #ccc;
+    border-top-color: #3498db;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    vertical-align: middle;
+    margin-right: 4px;
+}
+
+.action-well { padding: 10px; }
+.action-well button { width: 100%; margin-top: 6px; }
+
+.user-list { max-height: 350px; overflow-y: auto; }
+
+.user-item {
+    cursor: pointer;
+    padding: 6px 12px;
+    border-bottom: 1px solid #eee;
+}
+
+.user-item:hover { background-color: #f5f5f5; }
+.user-item.me { font-weight: bold; background: #f9f9f9; }
+.user-item .badge { float: right; margin-top: 2px; }
+
+@keyframes spin {
+    to { transform: rotate(360deg); }
+}
+
+@keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.3; }
+}
