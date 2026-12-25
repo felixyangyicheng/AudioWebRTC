@@ -1,10 +1,8 @@
 @font-face {
 	font-family: 'icomoon';
-	src:url('fonts/icomoon.eot');
-	src:url('fonts/icomoon.eot?#iefix') format('embedded-opentype'),
-		url('fonts/icomoon.woff') format('woff'),
-		url('fonts/icomoon.ttf') format('truetype'),
-		url('fonts/icomoon.svg#icomoon') format('svg');
+	/* Subset font: only the 7 glyphs used by the app (U+0023-0025, 003D, 0048, 004B, 004D). */
+	src:url('fonts/icomoon.woff2') format('woff2'),
+		url('fonts/icomoon.woff') format('woff');
 	font-weight: normal;
 	font-style: normal;
 }

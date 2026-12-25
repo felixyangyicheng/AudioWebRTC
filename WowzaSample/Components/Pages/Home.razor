@@ -35,7 +35,7 @@
             @if (Session.Phase == CallPhase.InCall)
             {
                 <button class="btn @(Session.Muted ? "btn-warning" : "btn-default")" @onclick="Session.ToggleMuteAsync">
-                    <i class="@(Session.Muted ? "icon-microphone-off" : "icon-microphone")"></i>
+                    <i class="@(Session.Muted ? "icon-mic-2" : "icon-mic")"></i>
                     @(Session.Muted ? "Unmute" : "Mute")
                 </button>
             }
