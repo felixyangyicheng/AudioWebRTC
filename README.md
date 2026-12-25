@@ -6,6 +6,8 @@ Originally an MVC + jQuery app (ASP.NET Core 2.1), now migrated to **.NET 11 Bla
 
 ## Architecture
 
+Full code graph (project deps, type graph, signaling sequence, C#↔JS interop map): see [docs/CODEGRAPH.md](docs/CODEGRAPH.md).
+
 ```
 Browser                         Server
 ┌──────────────────────┐       ┌──────────────────────────────┐

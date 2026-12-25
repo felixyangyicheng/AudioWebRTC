@@ -1,10 +1,10 @@
-﻿################################################################################
-# This .gitignore file was automatically created by Microsoft(R) Visual Studio.
+################################################################################
+# Build output and IDE artifacts (all projects)
 ################################################################################
 
-/.vs/config
-/.vs/WowzaSample/DesignTimeBuild
-/.vs/WowzaSample/v15
-/WowzaSample/bin
-/WowzaSample/obj
-/WowzaSample/Properties/PublishProfiles
+.vs/
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+PublishProfiles/

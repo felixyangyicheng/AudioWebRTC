@@ -1,0 +1,29 @@
+using WowzaSample.Models;
+
+namespace WowzaSample.Hubs;
+
+/// <summary>
+/// Strongly-typed client contract for <c>WebRTCHub</c> (Hub&lt;IWebRTCHub&gt;).
+/// Method names are camelCase to match the names the browser-side
+/// <c>signalingBridge.js</c> subscribes to via <c>connection.on(...)</c>.
+/// </summary>
+public interface IWebRTCHub
+{
+    /// <summary>Broadcast after every membership/call state change.</summary>
+    Task updateUserList(List<User> users);
+
+    /// <summary>Sent to the callee when someone dials them.</summary>
+    Task incomingCall(User caller);
+
+    /// <summary>Sent to the original caller when the callee accepts.</summary>
+    Task callAccepted(User user);
+
+    /// <summary>Sent to the caller when the call is declined or could not connect.</summary>
+    Task callDeclined(User user, string reason);
+
+    /// <summary>Sent when a call ends (hang up / peer left).</summary>
+    Task callEnded(User user, string reason);
+
+    /// <summary>Relays an SDP offer/answer or ICE candidate JSON between peers.</summary>
+    Task receiveSignal(User signalingUser, string signal);
+}
