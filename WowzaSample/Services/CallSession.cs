@@ -17,7 +17,7 @@ public enum CallPhase { Idle, Calling, InCall }
 /// <see cref="ISignaling"/> + <see cref="IMediaBridge"/> for the full
 /// join → call → answer → SDP/ICE exchange → hang-up flow, plus the call timer.
 /// The UI component only renders state and forwards user actions; all JS
-/// interop (e.g. document.title) is surfaced through <see cref="TitleChanged"/>.
+/// interop (media, signaling, even document.title via the media bridge) is hidden from the UI.
 /// </summary>
 public sealed class CallSession : IAsyncDisposable
 {
@@ -66,9 +66,6 @@ public sealed class CallSession : IAsyncDisposable
 
     /// <summary>Raised when someone dials us; the UI shows the accept/decline dialog.</summary>
     public event Action<User>? IncomingCallReceived;
-
-    /// <summary>Raised when the browser tab title should change (JS lives in the component).</summary>
-    public event Action<string>? TitleChanged;
 
     /// <summary>Raised when <see cref="StartAsync"/> fails so the UI can offer a retry.</summary>
     public event Action? StartFailed;
@@ -130,7 +127,7 @@ public sealed class CallSession : IAsyncDisposable
         }
 
         await _media.StopRingtoneAsync();
-        TitleChanged?.Invoke(DefaultTitle);
+        await _media.SetTitleAsync(DefaultTitle);
 
         Phase = CallPhase.InCall;
         Partner = caller;
@@ -147,7 +144,7 @@ public sealed class CallSession : IAsyncDisposable
         _incomingCaller = null;
 
         await _media.StopRingtoneAsync();
-        TitleChanged?.Invoke(DefaultTitle);
+        await _media.SetTitleAsync(DefaultTitle);
 
         if (caller is not null)
         {
@@ -166,7 +163,7 @@ public sealed class CallSession : IAsyncDisposable
         await _media.CloseAllConnectionsAsync();
 
         ResetCallState();
-        TitleChanged?.Invoke(DefaultTitle);
+        await _media.SetTitleAsync(DefaultTitle);
         Notify();
     }
 
@@ -203,14 +200,13 @@ public sealed class CallSession : IAsyncDisposable
         };
     }
 
-    private Task OnIncomingCallAsync(User caller)
+    private async Task OnIncomingCallAsync(User caller)
     {
         _incomingCaller = caller;
         IncomingCallReceived?.Invoke(caller);
 
-        _ = _media.PlayRingtoneAsync();
-        TitleChanged?.Invoke($"📞 Incoming Call — {caller.Username}");
-        return Task.CompletedTask;
+        await _media.PlayRingtoneAsync();
+        await _media.SetTitleAsync($"📞 Incoming Call — {caller.Username}");
     }
 
     private async Task OnCallAcceptedAsync(User acceptingUser)
@@ -230,7 +226,7 @@ public sealed class CallSession : IAsyncDisposable
         _toast.ShowWarning(reason);
 
         await _media.StopRingtoneAsync();
-        TitleChanged?.Invoke(DefaultTitle);
+        await _media.SetTitleAsync(DefaultTitle);
     }
 
     private async Task OnCallEndedAsync(User user, string reason)

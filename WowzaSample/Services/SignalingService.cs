@@ -1,17 +1,21 @@
 using Microsoft.JSInterop;
 using WowzaSample.Models;
-using System;
 
 namespace WowzaSample.Services;
 
 /// <summary>
-/// Manages signaling with WebRTCHub via a browser-side SignalR JS connection.
-/// Each hub callback is forwarded from JS → .NET via DotNetObjectReference.
-/// No server-side WebSocket — eliminates per-user server→localhost connections.
+/// Manages signaling with WebRTCHub via a browser-side SignalR connection,
+/// driven through the <c>/Scripts/signalingBridge.js</c> ES module (imported
+/// once per circuit). Each hub callback is forwarded from JS → .NET via a
+/// DotNetObjectReference. No server-side WebSocket — eliminates per-user
+/// server→localhost connections.
 /// </summary>
 public class SignalingService : ISignaling
 {
+    private const string ModulePath = "/Scripts/signalingBridge.js";
+
     private readonly IJSRuntime _js;
+    private IJSObjectReference? _module;
     private DotNetObjectReference<SignalingService>? _dotNetRef;
     private bool _started;
 
@@ -44,41 +48,49 @@ public class SignalingService : ISignaling
         MyUsername = username;
         _dotNetRef = DotNetObjectReference.Create(this);
 
-        var connectionId = await _js.InvokeSafeAsync<string>(
-            "signalingBridge.start", hubUrl, _dotNetRef, username);
+        var module = await ModuleAsync();
+        var connectionId = await module.InvokeSafeAsync<string>(
+            "start", hubUrl, _dotNetRef, username);
 
         MyConnectionId = connectionId
             ?? throw new InvalidOperationException("JS runtime disconnected while starting signaling.");
         _started = true;
     }
 
-    // ── Client → Server RPCs (forwarded through JS bridge) ──
+    // ── Client → Server RPCs (forwarded through the JS bridge) ──
 
     public async Task CallUserAsync(string targetConnectionId)
     {
-        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "CallUser", targetConnectionId);
+        var module = await ModuleAsync();
+        await module.InvokeVoidSafeAsync("invoke", "CallUser", targetConnectionId);
     }
 
     public async Task AnswerCallAsync(bool accept, string callerConnectionId)
     {
-        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "AnswerCall", accept, callerConnectionId);
+        var module = await ModuleAsync();
+        await module.InvokeVoidSafeAsync("invoke", "AnswerCall", accept, callerConnectionId);
     }
 
     public async Task HangUpAsync()
     {
-        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "HangUp");
+        var module = await ModuleAsync();
+        await module.InvokeVoidSafeAsync("invoke", "HangUp");
     }
 
     /// <summary>Re-join the hub after a reconnection to restore user state.</summary>
     public async Task RejoinAsync()
     {
         if (MyUsername != null)
-            await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "Join", MyUsername);
+        {
+            var module = await ModuleAsync();
+            await module.InvokeVoidSafeAsync("invoke", "Join", MyUsername);
+        }
     }
 
     public async Task SendSignalAsync(string signal, string targetConnectionId)
     {
-        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "SendSignal", signal, targetConnectionId);
+        var module = await ModuleAsync();
+        await module.InvokeVoidSafeAsync("invoke", "SendSignal", signal, targetConnectionId);
     }
 
     // ── JS → .NET Callbacks (invoked by signalingBridge.js) ──
@@ -148,13 +160,38 @@ public class SignalingService : ISignaling
             await OnDisconnected.Invoke(error);
     }
 
+    // ── Disposal ──
+
+    private async ValueTask<IJSObjectReference> ModuleAsync()
+    {
+        return _module ??= await _js.InvokeSafeAsync<IJSObjectReference>("import", ModulePath)
+            ?? throw new InvalidOperationException("JS runtime disconnected while loading the signaling bridge.");
+    }
+
     public async ValueTask DisposeAsync()
     {
-        if (_started)
+        if (_module is not null)
         {
-            await _js.InvokeVoidSafeAsync("signalingBridge.stop");
-            _started = false;
+            if (_started)
+            {
+                await _module.InvokeVoidSafeAsync("stop");
+                _started = false;
+            }
+
+            _dotNetRef?.Dispose();
+
+            var module = _module;
+            _module = null;
+            try
+            {
+                await module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+            catch (OperationCanceledException)
+            {
+            }
         }
-        _dotNetRef?.Dispose();
     }
 }

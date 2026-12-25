@@ -47,4 +47,7 @@ public interface IMediaBridge : IAsyncDisposable
     Task AddIceCandidateAsync(string partnerId, string? candidateJson);
     Task CloseAllConnectionsAsync();
     Task<bool> ToggleMuteAsync();
+
+    /// <summary>Set the browser tab title (used for incoming-call flashing).</summary>
+    Task SetTitleAsync(string title);
 }

@@ -145,13 +145,11 @@ public class CallSessionTests
 
             User? incoming = null;
             session.IncomingCallReceived += u => incoming = u;
-            var titles = new List<string>();
-            session.TitleChanged += titles.Add;
 
             await signaling.RaiseIncoming(Peer());
             Assert.Equal(PeerId, incoming!.ConnectionId);
             Assert.Contains("ringtone", media.Calls);
-            Assert.Contains(titles, t => t.Contains("Incoming Call"));
+            Assert.Contains(media.Calls, c => c.StartsWith("title:📞"));
 
             await session.AcceptIncomingAsync();
 
@@ -159,7 +157,7 @@ public class CallSessionTests
             Assert.Contains($"AnswerCall:True:{PeerId}", signaling.Calls);
             Assert.Contains($"peer:{PeerId}", media.Calls);
             Assert.Contains($"signal:{media.OfferJson}:{PeerId}", signaling.Calls);
-            Assert.Contains(CallSession.DefaultTitle, titles);
+            Assert.Contains($"title:{CallSession.DefaultTitle}", media.Calls);
         }
     }
 
@@ -375,6 +373,7 @@ public class CallSessionTests
         public Task AddIceCandidateAsync(string partnerId, string? candidateJson) { Calls.Add($"ice:{partnerId}:{candidateJson ?? "<null>"}"); return Task.CompletedTask; }
         public Task CloseAllConnectionsAsync() { Calls.Add("closeAll"); return Task.CompletedTask; }
         public Task<bool> ToggleMuteAsync() { Calls.Add("mute"); return Task.FromResult(true); }
+        public Task SetTitleAsync(string title) { Calls.Add($"title:{title}"); return Task.CompletedTask; }
 
         public Task RaiseIce(string partnerId, string? json)
             => OnIceCandidate?.Invoke(partnerId, json) ?? Task.CompletedTask;

@@ -43,4 +43,36 @@ public static class JsInteropGuard
             return default;
         }
     }
+
+    /// <summary>Invoke a method on an imported JS module, swallowing disconnect/cancellation races.</summary>
+    public static async Task InvokeVoidSafeAsync(this IJSObjectReference module, string identifier, params object?[]? args)
+    {
+        try
+        {
+            await module.InvokeVoidAsync(identifier, args);
+        }
+        catch (JSDisconnectedException)
+        {
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    /// <summary>Invoke a method on an imported JS module; default(TValue) when the circuit is gone.</summary>
+    public static async Task<TValue?> InvokeSafeAsync<TValue>(this IJSObjectReference module, string identifier, params object?[]? args)
+    {
+        try
+        {
+            return await module.InvokeAsync<TValue>(identifier, args);
+        }
+        catch (JSDisconnectedException)
+        {
+            return default;
+        }
+        catch (OperationCanceledException)
+        {
+            return default;
+        }
+    }
 }

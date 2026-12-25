@@ -1,247 +1,226 @@
 /**
- * WebRTC JS Interop Bridge for Blazor
- * Exposes browser WebRTC APIs to C# via IJSRuntime.
- * Designed to be called from WebRTCService.cs in the Blazor client.
+ * WebRTC JS Interop Bridge — ES module.
+ * Imported by WebRTCService.cs via IJSRuntime "import"; every export is a plain
+ * module function so Blazor never touches global namespace pollution and the
+ * JS→.NET callback id (OnIceCandidate) stays in sync with [JSInvokable] names.
  */
-window.webrtcBridge = {
-    // ── State ──
-    _connections: {},
-    _localStream: null,
-    _dotNetRef: null,
 
-    // Peer connection config — TURN from server-rendered appConfig, STUN hardcoded
-    _peerConfig: {
-        iceServers: [
-            { urls: "stun:stun.l.google.com:19302" },
-            { urls: "stun:numb.viagenie.ca:3478" },
-            (window.appConfig && window.appConfig.turnServer) ? window.appConfig.turnServer : null,
-            { urls: "turn:turn-testdrive.cloudapp.net:3478", username: "redmond", credential: "redmond123" }
-        ].filter(Boolean)
-    },
+const state = {
+    connections: {},
+    localStream: null,
+    dotNetRef: null,
+    ringtoneStop: null,
+};
 
-    // ── Initialization ──
+// Peer connection config — TURN from server-rendered appConfig, STUN defaults.
+// Resolved lazily: window.appConfig is set by App.razor before the circuit starts.
+function peerConfig() {
+    const servers = [
+        { urls: "stun:stun.l.google.com:19302" },
+    ];
+    if (window.appConfig && window.appConfig.turnServer) {
+        servers.push(window.appConfig.turnServer);
+    }
+    return { iceServers: servers };
+}
 
-    /** Store the .NET object reference for callbacks */
-    setDotNetRef: function (dotNetRef) {
-        this._dotNetRef = dotNetRef;
-    },
+// ── Initialization ──
 
-    /** Set document title safely (value passed as a parameter, never eval'd) */
-    setTitle: function (title) {
-        document.title = title;
-    },
+/** Store the .NET object reference for callbacks */
+export function setDotNetRef(dotNetRef) {
+    state.dotNetRef = dotNetRef;
+}
 
-    // ── Media ──
+/** Set document title safely (value passed as a parameter, never eval'd) */
+export function setTitle(title) {
+    document.title = title;
+}
 
-    /** Get user audio media */
-    getUserMedia: function () {
-        var self = this;
-        return navigator.mediaDevices.getUserMedia({ audio: true, video: false })
-            .then(function (stream) {
-                self._localStream = stream;
-                var tracks = stream.getAudioTracks();
-                var label = tracks.length > 0 ? tracks[0].label : "Unknown";
-                console.log("WebRTC: Got audio stream: " + label);
-                return label;
-            })
-            .catch(function (err) {
-                console.error("WebRTC: getUserMedia error", err);
-                throw err.message || JSON.stringify(err);
-            });
-    },
+// ── Media ──
 
-    /** Stop all local tracks */
-    stopLocalStream: function () {
-        if (this._localStream) {
-            this._localStream.getTracks().forEach(function (t) { t.stop(); });
-            this._localStream = null;
-        }
-    },
+/** Get user audio media */
+export async function getUserMedia() {
+    try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        state.localStream = stream;
+        const tracks = stream.getAudioTracks();
+        const label = tracks.length > 0 ? tracks[0].label : "Unknown";
+        console.log("WebRTC: Got audio stream: " + label);
+        return label;
+    } catch (err) {
+        console.error("WebRTC: getUserMedia error", err);
+        throw new Error(err.message || JSON.stringify(err));
+    }
+}
 
-    /** Toggle mute on the local audio track */
-    toggleMute: function () {
-        if (this._localStream) {
-            var audioTracks = this._localStream.getAudioTracks();
-            audioTracks.forEach(function (t) { t.enabled = !t.enabled; });
-            return !audioTracks[0].enabled; // return true if now muted
-        }
-        return false;
-    },
+/** Stop all local tracks */
+export function stopLocalStream() {
+    if (state.localStream) {
+        state.localStream.getTracks().forEach((t) => t.stop());
+        state.localStream = null;
+    }
+}
 
-    /** Check if currently muted */
-    isMuted: function () {
-        if (this._localStream) {
-            var audioTracks = this._localStream.getAudioTracks();
-            return audioTracks.length > 0 && !audioTracks[0].enabled;
-        }
-        return false;
-    },
+/** Toggle mute on the local audio track */
+export function toggleMute() {
+    if (state.localStream) {
+        const audioTracks = state.localStream.getAudioTracks();
+        audioTracks.forEach((t) => (t.enabled = !t.enabled));
+        return !audioTracks[0].enabled; // true if now muted
+    }
+    return false;
+}
 
-    /** Play a simple ringtone using Web Audio API */
-    playRingtone: function () {
-        try {
-            var ctx = new (window.AudioContext || window.webkitAudioContext)();
-            var osc = ctx.createOscillator();
-            var gain = ctx.createGain();
-            osc.connect(gain);
-            gain.connect(ctx.destination);
-            osc.type = 'sine';
-            gain.gain.value = 0.15;
-            // Alternate between 440Hz and 550Hz every 500ms
-            var playing = true;
-            this._ringtoneStop = function () { playing = false; osc.stop(); ctx.close(); };
-            function beep(freq, nextFreq) {
+/** Check if currently muted */
+export function isMuted() {
+    if (state.localStream) {
+        const audioTracks = state.localStream.getAudioTracks();
+        return audioTracks.length > 0 && !audioTracks[0].enabled;
+    }
+    return false;
+}
+
+/** Play a simple ringtone using Web Audio API */
+export function playRingtone() {
+    try {
+        const ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.type = "sine";
+        gain.gain.value = 0.15;
+        let playing = true;
+        state.ringtoneStop = () => { playing = false; osc.stop(); ctx.close(); };
+
+        const beep = (freq, nextFreq) => {
+            if (!playing) return;
+            osc.frequency.value = freq;
+            setTimeout(() => {
                 if (!playing) return;
-                osc.frequency.value = freq;
-                setTimeout(function () {
-                    if (!playing) return;
-                    beep(nextFreq, freq);
-                }, 500);
-            }
-            osc.start();
-            beep(440, 550);
-        } catch(e) { /* No audio context available */ }
-    },
-
-    stopRingtone: function () {
-        if (this._ringtoneStop) {
-            this._ringtoneStop();
-            this._ringtoneStop = null;
-        }
-    },
-
-    // ── Peer Connection ──
-
-    /** Create a new RTCPeerConnection for a partner */
-    createPeerConnection: function (partnerId) {
-        var self = this;
-        if (this._connections[partnerId]) {
-            console.log("WebRTC: Connection already exists for " + partnerId);
-            return;
-        }
-
-        var pc = new RTCPeerConnection(this._peerConfig);
-        this._connections[partnerId] = pc;
-
-        // Add local stream tracks
-        if (this._localStream) {
-            this._localStream.getTracks().forEach(function (track) {
-                pc.addTrack(track, self._localStream);
-            });
-        }
-
-        // ICE candidate → notify .NET
-        pc.onicecandidate = function (evt) {
-            if (evt.candidate) {
-                console.log("WebRTC: New ICE candidate");
-                self._dotNetRef.invokeMethodAsync('OnIceCandidate', partnerId, JSON.stringify(evt.candidate));
-            } else {
-                console.log("WebRTC: ICE gathering complete");
-                self._dotNetRef.invokeMethodAsync('OnIceCandidate', partnerId, null);
-            }
+                beep(nextFreq, freq);
+            }, 500);
         };
+        osc.start();
+        beep(440, 550);
+    } catch (e) { /* No audio context available */ }
+}
 
-        // Remote track → attach to audio element
-        pc.ontrack = function (evt) {
-            console.log("WebRTC: Remote track received");
-            var audio = document.querySelector('.audio.partner');
-            if (audio) {
-                audio.srcObject = evt.streams[0];
-                console.log("WebRTC: Attached remote stream to audio element");
-            }
-        };
+export function stopRingtone() {
+    if (state.ringtoneStop) {
+        state.ringtoneStop();
+        state.ringtoneStop = null;
+    }
+}
 
-        console.log("WebRTC: Created peer connection for " + partnerId);
-    },
+// ── Peer Connection ──
 
-    /** Create an SDP offer */
-    createOffer: function (partnerId) {
-        var pc = this._connections[partnerId];
-        if (!pc) throw new Error("No connection for " + partnerId);
+/** Create a new RTCPeerConnection for a partner */
+export function createPeerConnection(partnerId) {
+    if (state.connections[partnerId]) {
+        console.log("WebRTC: Connection already exists for " + partnerId);
+        return;
+    }
 
-        var self = this;
-        return pc.createOffer()
-            .then(function (offer) {
-                return pc.setLocalDescription(offer);
-            })
-            .then(function () {
-                console.log("WebRTC: Offer created");
-                return JSON.stringify(pc.localDescription);
-            });
-    },
+    const pc = new RTCPeerConnection(peerConfig());
+    state.connections[partnerId] = pc;
 
-    /** Create an SDP answer */
-    createAnswer: function (partnerId) {
-        var pc = this._connections[partnerId];
-        if (!pc) throw new Error("No connection for " + partnerId);
-
-        var self = this;
-        return pc.createAnswer()
-            .then(function (answer) {
-                return pc.setLocalDescription(answer);
-            })
-            .then(function () {
-                console.log("WebRTC: Answer created");
-                return JSON.stringify(pc.localDescription);
-            });
-    },
-
-    /** Set remote SDP description */
-    setRemoteDescription: function (partnerId, sdpJson) {
-        var pc = this._connections[partnerId];
-        if (!pc) throw new Error("No connection for " + partnerId);
-
-        var desc = JSON.parse(sdpJson);
-        return pc.setRemoteDescription(new RTCSessionDescription(desc))
-            .then(function () {
-                console.log("WebRTC: Remote description set (" + desc.type + ")");
-            });
-    },
-
-    /** Add a remote ICE candidate */
-    addIceCandidate: function (partnerId, candidateJson) {
-        var pc = this._connections[partnerId];
-        if (!pc) {
-            console.warn("WebRTC: No connection for " + partnerId + ", skipping ICE candidate");
-            return;
-        }
-
-        if (candidateJson) {
-            var candidate = JSON.parse(candidateJson);
-            pc.addIceCandidate(new RTCIceCandidate(candidate))
-                .then(function () {
-                    console.log("WebRTC: ICE candidate added");
-                })
-                .catch(function (err) {
-                    console.error("WebRTC: Failed to add ICE candidate", err);
-                });
-        } else {
-            // Null candidate signals end-of-candidates
-            console.log("WebRTC: End of ICE candidates");
-        }
-    },
-
-    /** Close a specific peer connection */
-    closeConnection: function (partnerId) {
-        var pc = this._connections[partnerId];
-        if (pc) {
-            pc.close();
-            delete this._connections[partnerId];
-            console.log("WebRTC: Closed connection for " + partnerId);
-        }
-
-        // Clear audio element
-        var audio = document.querySelector('.audio.partner');
-        if (audio) {
-            audio.srcObject = null;
-        }
-    },
-
-    /** Close all peer connections */
-    closeAllConnections: function () {
-        var self = this;
-        Object.keys(this._connections).forEach(function (id) {
-            self.closeConnection(id);
+    if (state.localStream) {
+        state.localStream.getTracks().forEach((track) => {
+            pc.addTrack(track, state.localStream);
         });
     }
-};
+
+    // ICE candidate → notify .NET
+    pc.onicecandidate = (evt) => {
+        if (evt.candidate) {
+            console.log("WebRTC: New ICE candidate");
+            state.dotNetRef.invokeMethodAsync("OnIceCandidate", partnerId, JSON.stringify(evt.candidate));
+        } else {
+            console.log("WebRTC: ICE gathering complete");
+            state.dotNetRef.invokeMethodAsync("OnIceCandidate", partnerId, null);
+        }
+    };
+
+    // Remote track → attach to audio element
+    pc.ontrack = (evt) => {
+        console.log("WebRTC: Remote track received");
+        const audio = document.querySelector(".audio.partner");
+        if (audio) {
+            audio.srcObject = evt.streams[0];
+            console.log("WebRTC: Attached remote stream to audio element");
+        }
+    };
+
+    console.log("WebRTC: Created peer connection for " + partnerId);
+}
+
+/** Create an SDP offer */
+export async function createOffer(partnerId) {
+    const pc = requireConnection(partnerId);
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+    console.log("WebRTC: Offer created");
+    return JSON.stringify(pc.localDescription);
+}
+
+/** Create an SDP answer */
+export async function createAnswer(partnerId) {
+    const pc = requireConnection(partnerId);
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    console.log("WebRTC: Answer created");
+    return JSON.stringify(pc.localDescription);
+}
+
+/** Set remote SDP description */
+export async function setRemoteDescription(partnerId, sdpJson) {
+    const pc = requireConnection(partnerId);
+    const desc = JSON.parse(sdpJson);
+    await pc.setRemoteDescription(new RTCSessionDescription(desc));
+    console.log("WebRTC: Remote description set (" + desc.type + ")");
+}
+
+/** Add a remote ICE candidate (null = end of candidates) */
+export function addIceCandidate(partnerId, candidateJson) {
+    const pc = state.connections[partnerId];
+    if (!pc) {
+        console.warn("WebRTC: No connection for " + partnerId + ", skipping ICE candidate");
+        return;
+    }
+
+    if (candidateJson) {
+        const candidate = JSON.parse(candidateJson);
+        pc.addIceCandidate(new RTCIceCandidate(candidate))
+            .then(() => console.log("WebRTC: ICE candidate added"))
+            .catch((err) => console.error("WebRTC: Failed to add ICE candidate", err));
+    } else {
+        console.log("WebRTC: End of ICE candidates");
+    }
+}
+
+/** Close a specific peer connection */
+export function closeConnection(partnerId) {
+    const pc = state.connections[partnerId];
+    if (pc) {
+        pc.close();
+        delete state.connections[partnerId];
+        console.log("WebRTC: Closed connection for " + partnerId);
+    }
+
+    const audio = document.querySelector(".audio.partner");
+    if (audio) {
+        audio.srcObject = null;
+    }
+}
+
+/** Close all peer connections */
+export function closeAllConnections() {
+    Object.keys(state.connections).forEach((id) => closeConnection(id));
+}
+
+function requireConnection(partnerId) {
+    const pc = state.connections[partnerId];
+    if (!pc) throw new Error("No connection for " + partnerId);
+    return pc;
+}

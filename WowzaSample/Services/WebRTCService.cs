@@ -3,12 +3,16 @@ using Microsoft.JSInterop;
 namespace WowzaSample.Services;
 
 /// <summary>
-/// C# wrapper around the browser WebRTC APIs, invoked via IJSRuntime.
-/// All real WebRTC work happens in webrtcInterop.js (the JS bridge).
+/// C# wrapper around the browser WebRTC APIs, invoked through the
+/// <c>/Scripts/webrtcInterop.js</c> ES module (imported once per circuit).
+/// All real WebRTC work happens in the JS module.
 /// </summary>
 public class WebRTCService : IMediaBridge
 {
+    private const string ModulePath = "/Scripts/webrtcInterop.js";
+
     private readonly IJSRuntime _js;
+    private IJSObjectReference? _module;
     private DotNetObjectReference<WebRTCService>? _dotNetRef;
     private bool _initialized;
 
@@ -24,102 +28,111 @@ public class WebRTCService : IMediaBridge
     public async Task InitializeAsync()
     {
         if (_initialized) return;
+
+        var module = await ModuleAsync();
         _dotNetRef = DotNetObjectReference.Create(this);
-        await _js.InvokeVoidSafeAsync("webrtcBridge.setDotNetRef", _dotNetRef);
+        await module.InvokeVoidSafeAsync("setDotNetRef", _dotNetRef);
         _initialized = true;
     }
 
     /// <summary>Request user audio media. Returns the audio device label.</summary>
     public async Task<string> GetUserMediaAsync()
     {
-        await EnsureInitialized();
-        return await _js.InvokeSafeAsync<string>("webrtcBridge.getUserMedia") ?? "Unknown";
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<string>("getUserMedia") ?? "Unknown";
     }
 
     /// <summary>Stop and release the local media stream.</summary>
     public async Task StopLocalStreamAsync()
     {
-        await EnsureInitialized();
-        await _js.InvokeVoidSafeAsync("webrtcBridge.stopLocalStream");
+        var module = await EnsureInitializedAsync();
+        await module.InvokeVoidSafeAsync("stopLocalStream");
     }
 
     /// <summary>Toggle microphone mute. Returns true if now muted.</summary>
     public async Task<bool> ToggleMuteAsync()
     {
-        await EnsureInitialized();
-        return await _js.InvokeSafeAsync<bool>("webrtcBridge.toggleMute");
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<bool>("toggleMute");
     }
 
     /// <summary>Check if microphone is muted.</summary>
     public async Task<bool> IsMutedAsync()
     {
-        await EnsureInitialized();
-        return await _js.InvokeSafeAsync<bool>("webrtcBridge.isMuted");
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<bool>("isMuted");
     }
 
     /// <summary>Play incoming call ringtone.</summary>
     public async Task PlayRingtoneAsync()
     {
-        await EnsureInitialized();
-        await _js.InvokeVoidSafeAsync("webrtcBridge.playRingtone");
+        var module = await EnsureInitializedAsync();
+        await module.InvokeVoidSafeAsync("playRingtone");
     }
 
     /// <summary>Stop the ringtone.</summary>
     public async Task StopRingtoneAsync()
     {
-        await EnsureInitialized();
-        await _js.InvokeVoidSafeAsync("webrtcBridge.stopRingtone");
+        var module = await EnsureInitializedAsync();
+        await module.InvokeVoidSafeAsync("stopRingtone");
     }
 
     /// <summary>Create an RTCPeerConnection for a partner.</summary>
     public async Task CreatePeerConnectionAsync(string partnerId)
     {
-        await EnsureInitialized();
-        await _js.InvokeVoidSafeAsync("webrtcBridge.createPeerConnection", partnerId);
+        var module = await EnsureInitializedAsync();
+        await module.InvokeVoidSafeAsync("createPeerConnection", partnerId);
     }
 
     /// <summary>Create an SDP offer for the partner.</summary>
     public async Task<string> CreateOfferAsync(string partnerId)
     {
-        await EnsureInitialized();
-        return await _js.InvokeSafeAsync<string>("webrtcBridge.createOffer", partnerId)
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<string>("createOffer", partnerId)
             ?? throw new InvalidOperationException("JS runtime disconnected while creating offer.");
     }
 
     /// <summary>Create an SDP answer for the partner.</summary>
     public async Task<string> CreateAnswerAsync(string partnerId)
     {
-        await EnsureInitialized();
-        return await _js.InvokeSafeAsync<string>("webrtcBridge.createAnswer", partnerId)
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<string>("createAnswer", partnerId)
             ?? throw new InvalidOperationException("JS runtime disconnected while creating answer.");
     }
 
     /// <summary>Apply the remote SDP description.</summary>
     public async Task SetRemoteDescriptionAsync(string partnerId, string sdpJson)
     {
-        await EnsureInitialized();
-        await _js.InvokeVoidSafeAsync("webrtcBridge.setRemoteDescription", partnerId, sdpJson);
+        var module = await EnsureInitializedAsync();
+        await module.InvokeVoidSafeAsync("setRemoteDescription", partnerId, sdpJson);
     }
 
     /// <summary>Add a remote ICE candidate (null = end of candidates).</summary>
     public async Task AddIceCandidateAsync(string partnerId, string? candidateJson)
     {
-        await EnsureInitialized();
-        await _js.InvokeVoidSafeAsync("webrtcBridge.addIceCandidate", partnerId, candidateJson);
+        var module = await EnsureInitializedAsync();
+        await module.InvokeVoidSafeAsync("addIceCandidate", partnerId, candidateJson);
     }
 
     /// <summary>Close the peer connection for a partner.</summary>
     public async Task CloseConnectionAsync(string partnerId)
     {
-        await EnsureInitialized();
-        await _js.InvokeVoidSafeAsync("webrtcBridge.closeConnection", partnerId);
+        var module = await EnsureInitializedAsync();
+        await module.InvokeVoidSafeAsync("closeConnection", partnerId);
     }
 
     /// <summary>Close all peer connections.</summary>
     public async Task CloseAllConnectionsAsync()
     {
-        await EnsureInitialized();
-        await _js.InvokeVoidSafeAsync("webrtcBridge.closeAllConnections");
+        var module = await EnsureInitializedAsync();
+        await module.InvokeVoidSafeAsync("closeAllConnections");
+    }
+
+    /// <summary>Set the browser tab title.</summary>
+    public async Task SetTitleAsync(string title)
+    {
+        var module = await ModuleAsync();
+        await module.InvokeVoidSafeAsync("setTitle", title);
     }
 
     // ── Callbacks from JavaScript ──
@@ -134,19 +147,44 @@ public class WebRTCService : IMediaBridge
 
     // ── Helpers ──
 
-    private async Task EnsureInitialized()
+    private async ValueTask<IJSObjectReference> ModuleAsync()
     {
+        return _module ??= await _js.InvokeSafeAsync<IJSObjectReference>("import", ModulePath)
+            ?? throw new InvalidOperationException("JS runtime disconnected while loading the WebRTC bridge.");
+    }
+
+    private async ValueTask<IJSObjectReference> EnsureInitializedAsync()
+    {
+        var module = await ModuleAsync();
         if (!_initialized)
             await InitializeAsync();
+        return module;
     }
 
     public async ValueTask DisposeAsync()
     {
-        if (_initialized)
+        if (_module is not null)
         {
-            await CloseAllConnectionsAsync();
-            await StopLocalStreamAsync();
+            if (_initialized)
+            {
+                await _module.InvokeVoidSafeAsync("closeAllConnections");
+                await _module.InvokeVoidSafeAsync("stopLocalStream");
+            }
+
+            _dotNetRef?.Dispose();
+
+            var module = _module;
+            _module = null;
+            try
+            {
+                await module.DisposeAsync();
+            }
+            catch (JSDisconnectedException)
+            {
+            }
+            catch (OperationCanceledException)
+            {
+            }
         }
-        _dotNetRef?.Dispose();
     }
 }

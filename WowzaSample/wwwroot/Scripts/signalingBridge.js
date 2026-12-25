@@ -1,78 +1,57 @@
 /**
- * SignalR Signaling Bridge for Blazor
- * Maintains a browser-side SignalR connection to the WebRTCHub
- * and bridges calls to/from .NET via DotNetObjectReference.
- * 
- * This replaces the server-side Microsoft.AspNetCore.SignalR.Client
- * (which created server→localhost WebSocket per user).
+ * SignalR Signaling Bridge — ES module.
+ * Maintains the browser-side SignalR connection to the WebRTCHub and forwards
+ * hub callbacks to .NET through the DotNetObjectReference passed by
+ * SignalingService. Loaded on demand via IJSRuntime "import".
+ * Requires the @microsoft/signalr UMD global (lib/signalr.min.js) loaded by App.razor.
  */
-window.signalingBridge = {
-    _connection: null,
-    _dotNetRef: null,
 
-    /** Store the .NET reference and connect to the hub */
-    start: function (hubUrl, dotNetRef, username) {
-        var self = this;
-        this._dotNetRef = dotNetRef;
+let connection = null;
+let dotNetRef = null;
 
-        this._connection = new signalR.HubConnectionBuilder()
-            .withUrl(hubUrl)
-            .withAutomaticReconnect()
-            .configureLogging(signalR.LogLevel.Warning)
-            .build();
+/** Connect to the hub, wire callbacks and join as username. Resolves to the connection id. */
+export async function start(hubUrl, ref, username) {
+    dotNetRef = ref;
 
-        // ── Hub → .NET callbacks ──
-        this._connection.on('updateUserList', function (users) {
-            self._dotNetRef.invokeMethodAsync('OnUserListUpdated', users);
-        });
-        this._connection.on('incomingCall', function (caller) {
-            self._dotNetRef.invokeMethodAsync('OnIncomingCall', caller);
-        });
-        this._connection.on('callAccepted', function (user) {
-            self._dotNetRef.invokeMethodAsync('OnCallAccepted', user);
-        });
-        this._connection.on('callDeclined', function (user, reason) {
-            self._dotNetRef.invokeMethodAsync('OnCallDeclined', user, reason);
-        });
-        this._connection.on('callEnded', function (user, reason) {
-            self._dotNetRef.invokeMethodAsync('OnCallEnded', user, reason);
-        });
-        this._connection.on('receiveSignal', function (user, signal) {
-            self._dotNetRef.invokeMethodAsync('OnSignalReceived', user, signal);
-        });
+    connection = new signalR.HubConnectionBuilder()
+        .withUrl(hubUrl)
+        .withAutomaticReconnect()
+        .configureLogging(signalR.LogLevel.Warning)
+        .build();
 
-        // ── Connection state → .NET ──
-        this._connection.onreconnecting(function (error) {
-            self._dotNetRef.invokeMethodAsync('OnReconnecting', error ? error.message : '');
-        });
-        this._connection.onreconnected(function (connectionId) {
-            self._dotNetRef.invokeMethodAsync('OnReconnected', connectionId || '');
-        });
-        this._connection.onclose(function (error) {
-            self._dotNetRef.invokeMethodAsync('OnDisconnected', error ? error.message : '');
-        });
+    // ── Hub → .NET callbacks (ids must match [JSInvokable("...")] names) ──
+    const on = (event, handler) => connection.on(event, (...args) =>
+        dotNetRef.invokeMethodAsync(handler, ...args));
 
-        // Start and join
-        return this._connection.start()
-            .then(function () {
-                console.log('Signaling: Connected, joining as ' + username);
-                return self._connection.invoke('Join', username);
-            })
-            .then(function () {
-                return self._connection.connectionId;
-            });
-    },
+    on("updateUserList", "OnUserListUpdated");
+    on("incomingCall", "OnIncomingCall");
+    on("callAccepted", "OnCallAccepted");
+    on("callDeclined", "OnCallDeclined");
+    on("callEnded", "OnCallEnded");
+    on("receiveSignal", "OnSignalReceived");
 
-    /** Invoke a hub method */
-    invoke: function (methodName) {
-        var args = Array.prototype.slice.call(arguments, 1);
-        return this._connection.invoke(methodName, ...args);
-    },
+    // ── Connection state → .NET ──
+    connection.onreconnecting((error) =>
+        dotNetRef.invokeMethodAsync("OnReconnecting", error ? error.message : ""));
+    connection.onreconnected((connectionId) =>
+        dotNetRef.invokeMethodAsync("OnReconnected", connectionId || ""));
+    connection.onclose((error) =>
+        dotNetRef.invokeMethodAsync("OnDisconnected", error ? error.message : ""));
 
-    /** Stop and disconnect */
-    stop: function () {
-        if (this._connection) {
-            return this._connection.stop();
-        }
+    await connection.start();
+    console.log("Signaling: Connected, joining as " + username);
+    await connection.invoke("Join", username);
+    return connection.connectionId;
+}
+
+/** Invoke a hub method, forwarding extra arguments to the server. */
+export function invoke(methodName, ...args) {
+    return connection.invoke(methodName, ...args);
+}
+
+/** Stop and disconnect */
+export function stop() {
+    if (connection) {
+        return connection.stop();
     }
-};
+}

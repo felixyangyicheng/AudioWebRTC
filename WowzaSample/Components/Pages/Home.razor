@@ -3,7 +3,6 @@
 @using WowzaSample.Models
 @using WowzaSample.Services
 @implements IAsyncDisposable
-@inject IJSRuntime JS
 @inject NavigationManager Nav
 @inject CallSession Session
 
@@ -171,7 +170,6 @@
     {
         Session.Changed += OnSessionChanged;
         Session.IncomingCallReceived += OnIncomingCallReceived;
-        Session.TitleChanged += OnTitleChanged;
     }
 
     // Session may notify from background threads (call timer, JS callbacks).
@@ -183,9 +181,6 @@
         _showIncomingDialog = true;
         InvokeAsync(StateHasChanged);
     }
-
-    private void OnTitleChanged(string title)
-        => _ = JS.InvokeVoidSafeAsync("webrtcBridge.setTitle", title);
 
     // ── Username Prompt → Connect ──
 
@@ -222,7 +217,6 @@
         // only detach the render handlers. DI disposes the session itself.
         Session.Changed -= OnSessionChanged;
         Session.IncomingCallReceived -= OnIncomingCallReceived;
-        Session.TitleChanged -= OnTitleChanged;
         return ValueTask.CompletedTask;
     }
 }
