@@ -9,9 +9,48 @@
 let connection = null;
 let dotNetRef = null;
 
+// Perf P11: the SignalR UMD bundles (~270 KB raw, ~85 KB compressed) are no
+// longer loaded on every page render. They are injected on demand the first
+// time start() runs — i.e. after the user has entered a name and granted mic
+// access. The browser caches them, and MapStaticAssets serves them compressed.
+function loadScript(src) {
+    return new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = src;
+        s.onload = resolve;
+        s.onerror = () => reject(new Error("Failed to load " + src));
+        document.head.appendChild(s);
+    });
+}
+
+let scriptsLoaded = null;
+
+function ensureSignalR() {
+    if (!scriptsLoaded) {
+        scriptsLoaded = loadScript("/lib/signalr.min.js");
+    }
+    return scriptsLoaded;
+}
+
+let msgpackLoaded = null;
+
+function ensureMessagePack() {
+    // Load order matters: msgpack5 parser first, then the protocol bundle
+    // which extends signalR.MessagePackHubProtocol.
+    msgpackLoaded ??= ensureSignalR()
+        .then(() => loadScript("/lib/msgpack5.min.js"))
+        .then(() => loadScript("/lib/signalr-protocol-msgpack.min.js"))
+        .catch((e) => {
+            console.warn("SignalR: MessagePack bundles failed to load, using JSON", e);
+        });
+    return msgpackLoaded;
+}
+
 /** Connect to the hub, wire callbacks and join as username. Resolves to the connection id. */
 export async function start(hubUrl, ref, username) {
     dotNetRef = ref;
+
+    await ensureSignalR();
 
     var builder = new signalR.HubConnectionBuilder()
         .withUrl(hubUrl, {
@@ -23,15 +62,18 @@ export async function start(hubUrl, ref, username) {
         .configureLogging(signalR.LogLevel.Warning);
 
     // Perf P6: prefer the MessagePack hub protocol (smaller/faster frames than
-    // JSON — no string escaping of SDP blobs). Feature-detected: if the msgpack
-    // bundles or appConfig.useMessagePack = false, we transparently fall back
-    // to the default JSON protocol.
+    // JSON — no string escaping of SDP blobs). Feature-detected and deferred
+    // (perf P11); missing bundles or appConfig.useMessagePack = false fall
+    // back to the default JSON protocol.
     var allowMsgpack = !(window.appConfig && window.appConfig.useMessagePack === false);
-    if (allowMsgpack && typeof msgpack5 === "function" && signalR.MessagePackHubProtocol) {
-        try {
-            builder.withHubProtocol(new signalR.MessagePackHubProtocol());
-        } catch (e) {
-            console.warn("SignalR: MessagePack unavailable, using JSON protocol", e);
+    if (allowMsgpack) {
+        await ensureMessagePack();
+        if (typeof msgpack5 === "function" && signalR.MessagePackHubProtocol) {
+            try {
+                builder.withHubProtocol(new signalR.MessagePackHubProtocol());
+            } catch (e) {
+                console.warn("SignalR: MessagePack unavailable, using JSON protocol", e);
+            }
         }
     }
 

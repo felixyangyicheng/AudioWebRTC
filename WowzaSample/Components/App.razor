@@ -26,14 +26,9 @@
             }
         };
     </script>
-    <script src="lib/signalr.min.js"></script>
-    @* MessagePack protocol support (optional, feature-detected by the bridge;
-       disable with window.appConfig.useMessagePack = false).
-       Load order matters: signalr → msgpack5 (its parser) → protocol bundle,
-       which extends signalR.MessagePackHubProtocol. *@
-    <script src="lib/msgpack5.min.js"></script>
-    <script src="lib/signalr-protocol-msgpack.min.js"></script>
-    @* Bridges are ES modules, imported on demand by the C# services:
+    @* Perf P11: SignalR + MessagePack UMD bundles are loaded on demand by
+       signalingBridge.js (after the username prompt), not on every page render.
+       Bridges are ES modules, imported on demand by the C# services:
        /Scripts/signalingBridge.js and /Scripts/webrtcInterop.js *@
 </body>
 </html>
