@@ -41,7 +41,15 @@ export function setTitle(title) {
 /** Get user audio media */
 export async function getUserMedia() {
     try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        // Perf P8: explicit processing chain + audio-only (no video pipeline).
+        const stream = await navigator.mediaDevices.getUserMedia({
+            audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+            },
+            video: false,
+        });
         state.localStream = stream;
         const tracks = stream.getAudioTracks();
         const label = tracks.length > 0 ? tracks[0].label : "Unknown";
@@ -129,6 +137,20 @@ export function createPeerConnection(partnerId) {
         state.localStream.getTracks().forEach((track) => {
             pc.addTrack(track, state.localStream);
         });
+
+        // Perf P8: cap Opus bitrate — voice telephony quality is ~24-32 kbps,
+        // default uncapped Opus can push far more across the P2P link.
+        const audioSender = pc.getSenders().find((s) => s.track && s.track.kind === "audio");
+        if (audioSender && audioSender.getParameters) {
+            audioSender.getParameters()
+                .then((params) => {
+                    if (params.encodings && params.encodings[0]) {
+                        params.encodings[0].maxAudioBitrate = 32000;
+                        return audioSender.setParameters(params);
+                    }
+                })
+                .catch((err) => console.warn("WebRTC: maxAudioBitrate not applied", err));
+        }
     }
 
     // ICE candidate → notify .NET
