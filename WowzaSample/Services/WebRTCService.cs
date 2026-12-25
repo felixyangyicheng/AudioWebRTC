@@ -6,7 +6,7 @@ namespace WowzaSample.Services;
 /// C# wrapper around the browser WebRTC APIs, invoked via IJSRuntime.
 /// All real WebRTC work happens in webrtcInterop.js (the JS bridge).
 /// </summary>
-public class WebRTCService : IAsyncDisposable
+public class WebRTCService : IMediaBridge
 {
     private readonly IJSRuntime _js;
     private DotNetObjectReference<WebRTCService>? _dotNetRef;

@@ -36,6 +36,13 @@ builder.Services.AddSingleton<CallRegistry>();
 // Toast notification service (scoped per circuit)
 builder.Services.AddScoped<WowzaSample.Components.Dialogs.ToastService>();
 
+// Call orchestration (scoped per circuit): bridges + testable state machine
+builder.Services.AddScoped<WebRTCService>();
+builder.Services.AddScoped<SignalingService>();
+builder.Services.AddScoped<IMediaBridge>(sp => sp.GetRequiredService<WebRTCService>());
+builder.Services.AddScoped<ISignaling>(sp => sp.GetRequiredService<SignalingService>());
+builder.Services.AddScoped<CallSession>();
+
 var app = builder.Build();
 
 app.UseStaticFiles();

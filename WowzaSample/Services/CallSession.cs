@@ -1,0 +1,365 @@
+using System.Diagnostics;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using WowzaSample.Components.Dialogs;
+using WowzaSample.Models;
+
+namespace WowzaSample.Services;
+
+/// <summary>Transport (signaling connection) lifecycle of a <see cref="CallSession"/>.</summary>
+public enum TransportState { Initializing, Connected, Reconnecting, Disconnected }
+
+/// <summary>Call lifecycle phase of a <see cref="CallSession"/>.</summary>
+public enum CallPhase { Idle, Calling, InCall }
+
+/// <summary>
+/// Testable call state machine extracted from Home.razor: orchestrates
+/// <see cref="ISignaling"/> + <see cref="IMediaBridge"/> for the full
+/// join → call → answer → SDP/ICE exchange → hang-up flow, plus the call timer.
+/// The UI component only renders state and forwards user actions; all JS
+/// interop (e.g. document.title) is surfaced through <see cref="TitleChanged"/>.
+/// </summary>
+public sealed class CallSession : IAsyncDisposable
+{
+    public const string DefaultTitle = "WebRTC Audio Caller";
+
+    private readonly IMediaBridge _media;
+    private readonly ISignaling _signaling;
+    private readonly ToastService _toast;
+
+    private User? _incomingCaller;
+    private bool _wired;
+    private CancellationTokenSource? _timerCts;
+    private Stopwatch? _callStopwatch;
+
+    public CallSession(IMediaBridge media, ISignaling signaling, ToastService toast)
+    {
+        _media = media;
+        _signaling = signaling;
+        _toast = toast;
+    }
+
+    // ── Observable state ──
+
+    public IReadOnlyList<User> Users { get; private set; } = [];
+    public TransportState Transport { get; private set; } = TransportState.Initializing;
+    public string TransportMessage { get; private set; } = "Initializing...";
+    public CallPhase Phase { get; private set; } = CallPhase.Idle;
+    public User? Partner { get; private set; }
+    public bool Muted { get; private set; }
+    public bool RtcConnected { get; private set; }
+    public TimeSpan Duration { get; private set; }
+    public string? MyConnectionId => _signaling.MyConnectionId;
+
+    public string StatusText => Phase switch
+    {
+        CallPhase.Calling => $"Calling {Partner?.Username}...",
+        CallPhase.InCall => "In Call",
+        _ when Transport == TransportState.Disconnected => "Disconnected",
+        _ => "Idle",
+    };
+
+    // ── UI events ──
+
+    /// <summary>Raised after any state change; the UI re-renders.</summary>
+    public event Action? Changed;
+
+    /// <summary>Raised when someone dials us; the UI shows the accept/decline dialog.</summary>
+    public event Action<User>? IncomingCallReceived;
+
+    /// <summary>Raised when the browser tab title should change (JS lives in the component).</summary>
+    public event Action<string>? TitleChanged;
+
+    /// <summary>Raised when <see cref="StartAsync"/> fails so the UI can offer a retry.</summary>
+    public event Action? StartFailed;
+
+    // ── Lifecycle ──
+
+    /// <summary>Acquire the microphone and connect to the signaling hub.</summary>
+    public async Task StartAsync(string hubUrl, string username)
+    {
+        try
+        {
+            SetTransport(TransportState.Initializing, "Requesting microphone access...");
+            await _media.InitializeAsync();
+            var deviceLabel = await _media.GetUserMediaAsync();
+            _toast.ShowSuccess($"Microphone ready: {deviceLabel}");
+
+            SetTransport(TransportState.Initializing, "Connecting to signaling server...");
+            WireSignalingEvents();
+            await _signaling.StartAsync(hubUrl, username);
+
+            SetTransport(TransportState.Connected, $"Connected as {username}");
+            Phase = CallPhase.Idle;
+            Notify();
+        }
+        catch (Exception ex)
+        {
+            SetTransport(TransportState.Disconnected, $"Connection failed: {ex.Message}");
+            _toast.ShowError($"Failed to connect: {ex.Message}");
+            StartFailed?.Invoke();
+        }
+    }
+
+    // ── User actions ──
+
+    public async Task CallAsync(User user)
+    {
+        if (Transport != TransportState.Connected
+            || Phase != CallPhase.Idle
+            || user.ConnectionId == MyConnectionId)
+        {
+            return;
+        }
+
+        Phase = CallPhase.Calling;
+        Partner = user;
+        Notify();
+
+        await _signaling.CallUserAsync(user.ConnectionId);
+    }
+
+    /// <summary>Accept the pending incoming call and start the SDP exchange as answerer.</summary>
+    public async Task AcceptIncomingAsync()
+    {
+        var caller = _incomingCaller;
+        _incomingCaller = null;
+        if (caller is null)
+        {
+            return;
+        }
+
+        await _media.StopRingtoneAsync();
+        TitleChanged?.Invoke(DefaultTitle);
+
+        Phase = CallPhase.InCall;
+        Partner = caller;
+        Notify();
+
+        await _signaling.AnswerCallAsync(true, caller.ConnectionId);
+        await StartPeerAndOfferAsync(caller.ConnectionId);
+        StartCallTimer();
+    }
+
+    public async Task DeclineIncomingAsync()
+    {
+        var caller = _incomingCaller;
+        _incomingCaller = null;
+
+        await _media.StopRingtoneAsync();
+        TitleChanged?.Invoke(DefaultTitle);
+
+        if (caller is not null)
+        {
+            await _signaling.AnswerCallAsync(false, caller.ConnectionId);
+        }
+    }
+
+    public async Task HangUpAsync()
+    {
+        if (Phase == CallPhase.Idle)
+        {
+            return;
+        }
+
+        await _signaling.HangUpAsync();
+        await _media.CloseAllConnectionsAsync();
+
+        ResetCallState();
+        TitleChanged?.Invoke(DefaultTitle);
+        Notify();
+    }
+
+    public async Task ToggleMuteAsync()
+    {
+        Muted = await _media.ToggleMuteAsync();
+        Notify();
+    }
+
+    // ── Signaling event handlers ──
+
+    private void WireSignalingEvents()
+    {
+        if (_wired) return;
+        _wired = true;
+
+        _signaling.OnUserListUpdated += users => { Users = users; Notify(); return Task.CompletedTask; };
+        _signaling.OnIncomingCall += OnIncomingCallAsync;
+        _signaling.OnCallAccepted += OnCallAcceptedAsync;
+        _signaling.OnCallDeclined += OnCallDeclinedAsync;
+        _signaling.OnCallEnded += OnCallEndedAsync;
+        _signaling.OnSignalReceived += OnSignalReceivedAsync;
+        _signaling.OnReconnecting += _ => { OnTransportLost("Connection lost. Reconnecting...", TransportState.Reconnecting); return Task.CompletedTask; };
+        _signaling.OnReconnected += OnReconnectedAsync;
+        _signaling.OnDisconnected += _ => { OnTransportLost("Disconnected from signaling server.", TransportState.Disconnected); return Task.CompletedTask; };
+
+        _media.OnIceCandidate += async (partnerId, candidateJson) =>
+        {
+            var payload = JsonSerializer.Serialize(new
+            {
+                candidate = candidateJson is null ? null : JsonNode.Parse(candidateJson),
+            });
+            await _signaling.SendSignalAsync(payload, partnerId);
+        };
+    }
+
+    private Task OnIncomingCallAsync(User caller)
+    {
+        _incomingCaller = caller;
+        IncomingCallReceived?.Invoke(caller);
+
+        _ = _media.PlayRingtoneAsync();
+        TitleChanged?.Invoke($"📞 Incoming Call — {caller.Username}");
+        return Task.CompletedTask;
+    }
+
+    private async Task OnCallAcceptedAsync(User acceptingUser)
+    {
+        Phase = CallPhase.InCall;
+        Partner = acceptingUser;
+        Notify();
+
+        await StartPeerAndOfferAsync(acceptingUser.ConnectionId);
+        StartCallTimer();
+    }
+
+    private async Task OnCallDeclinedAsync(User decliningUser, string reason)
+    {
+        ResetCallState();
+        Notify();
+        _toast.ShowWarning(reason);
+
+        await _media.StopRingtoneAsync();
+        TitleChanged?.Invoke(DefaultTitle);
+    }
+
+    private async Task OnCallEndedAsync(User user, string reason)
+    {
+        ResetCallState();
+        Notify();
+
+        await _media.CloseAllConnectionsAsync();
+        _toast.ShowInfo(reason);
+    }
+
+    private async Task OnSignalReceivedAsync(User signalingUser, string signal)
+    {
+        await _media.CreatePeerConnectionAsync(signalingUser.ConnectionId);
+
+        using var doc = JsonDocument.Parse(signal);
+        var root = doc.RootElement;
+
+        if (root.TryGetProperty("sdp", out var sdp))
+        {
+            // One parse only: hand the raw SDP object to the bridge and inspect its type.
+            var sdpJson = sdp.GetRawText();
+            await _media.SetRemoteDescriptionAsync(signalingUser.ConnectionId, sdpJson);
+
+            if (sdp.TryGetProperty("type", out var type) && type.GetString() == "offer")
+            {
+                var answer = await _media.CreateAnswerAsync(signalingUser.ConnectionId);
+                await _signaling.SendSignalAsync(answer, signalingUser.ConnectionId);
+            }
+
+            // SDP exchange complete → WebRTC is connecting
+            RtcConnected = true;
+            Notify();
+        }
+        else if (root.TryGetProperty("candidate", out var candidate))
+        {
+            await _media.AddIceCandidateAsync(
+                signalingUser.ConnectionId,
+                candidate.ValueKind == JsonValueKind.Null ? null : candidate.GetRawText());
+        }
+    }
+
+    private async Task OnReconnectedAsync(string connectionId)
+    {
+        SetTransport(TransportState.Connected, "Reconnected!");
+        _toast.ShowSuccess("Reconnected to signaling server!");
+
+        // Re-join the hub to restore correct user list state
+        await _signaling.RejoinAsync();
+    }
+
+    // ── Helpers ──
+
+    private async Task StartPeerAndOfferAsync(string partnerId)
+    {
+        await _media.CreatePeerConnectionAsync(partnerId);
+        var offer = await _media.CreateOfferAsync(partnerId);
+        await _signaling.SendSignalAsync(offer, partnerId);
+    }
+
+    private void OnTransportLost(string message, TransportState state)
+    {
+        SetTransport(state, message);
+        if (state == TransportState.Disconnected)
+        {
+            Phase = CallPhase.Idle;
+            _toast.ShowError(message);
+        }
+        else
+        {
+            _toast.ShowWarning(message);
+        }
+    }
+
+    private void ResetCallState()
+    {
+        Phase = CallPhase.Idle;
+        Partner = null;
+        Muted = false;
+        RtcConnected = false;
+        StopCallTimer();
+    }
+
+    private void SetTransport(TransportState state, string message)
+    {
+        Transport = state;
+        TransportMessage = message;
+        Notify();
+    }
+
+    private void StartCallTimer()
+    {
+        StopCallTimer();
+        _callStopwatch = Stopwatch.StartNew();
+        _timerCts = new CancellationTokenSource();
+        _ = RunTimerAsync(_timerCts.Token);
+    }
+
+    private void StopCallTimer()
+    {
+        _timerCts?.Cancel();
+        _timerCts?.Dispose();
+        _timerCts = null;
+        _callStopwatch = null;
+        Duration = TimeSpan.Zero;
+    }
+
+    private async Task RunTimerAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested && _callStopwatch is not null)
+            {
+                Duration = _callStopwatch.Elapsed;
+                Notify();
+                await Task.Delay(TimeSpan.FromSeconds(1), ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Timer stopped.
+        }
+    }
+
+    private void Notify() => Changed?.Invoke();
+
+    public async ValueTask DisposeAsync()
+    {
+        StopCallTimer();
+        await _media.StopRingtoneAsync();
+    }
+}

@@ -9,7 +9,7 @@ namespace WowzaSample.Services;
 /// Each hub callback is forwarded from JS → .NET via DotNetObjectReference.
 /// No server-side WebSocket — eliminates per-user server→localhost connections.
 /// </summary>
-public class SignalingService : IAsyncDisposable
+public class SignalingService : ISignaling
 {
     private readonly IJSRuntime _js;
     private DotNetObjectReference<SignalingService>? _dotNetRef;

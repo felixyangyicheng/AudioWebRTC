@@ -1,13 +1,11 @@
 @page "/"
 @rendermode @(RenderMode.InteractiveServer)
-@using System.Text.Json
 @using WowzaSample.Models
-@using WowzaSample.Components.Dialogs
 @using WowzaSample.Services
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 @inject NavigationManager Nav
-@inject ToastService ToastService
+@inject CallSession Session
 
 @* ═══════════════════════════ Styles ═══════════════════════════ *@
 <style>
@@ -52,14 +50,14 @@
 <ToastContainer />
 
 @* ═══════════════════════════ Connection Bar ═══════════════════════════ *@
-<div class="connection-bar @_connBarClass">
-    @if (_connState == ConnState.Initializing)
+<div class="connection-bar @BarClass">
+    @if (Session.Transport == TransportState.Initializing)
     {
-        <span class="spinner"></span> @_connMessage
+        <span class="spinner"></span> @Session.TransportMessage
     }
     else
     {
-        <span class="status-dot @_connDotClass"></span> @_connMessage
+        <span class="status-dot @DotClass"></span> @Session.TransportMessage
     }
 </div>
 
@@ -67,57 +65,57 @@
 <div class="row-fluid">
     <div class="span3">
         <div class="well action-well">
-            <div>Call Status: <strong>@StatusText</strong></div>
-            @if (CallState == "incall" && _callStartTime != null)
+            <div>Call Status: <strong>@Session.StatusText</strong></div>
+            @if (Session.Phase == CallPhase.InCall)
             {
                 <div class="text-center" style="font-size:18px; font-weight:bold; margin:6px 0;">
-                    @_callDuration.ToString(@"mm\:ss")
+                    @Session.Duration.ToString(@"mm\:ss")
                 </div>
             }
-            @if (CallState == "incall")
+            @if (Session.Phase == CallPhase.InCall)
             {
-                <button class="btn @(_isMuted ? "btn-warning" : "btn-default")" @onclick="ToggleMute">
-                    <i class="@(_isMuted ? "icon-microphone-off" : "icon-microphone")"></i>
-                    @(_isMuted ? "Unmute" : "Mute")
+                <button class="btn @(Session.Muted ? "btn-warning" : "btn-default")" @onclick="Session.ToggleMuteAsync">
+                    <i class="@(Session.Muted ? "icon-microphone-off" : "icon-microphone")"></i>
+                    @(Session.Muted ? "Unmute" : "Mute")
                 </button>
             }
-            <button class="btn btn-danger" @onclick="HangUp" 
-                    disabled="@(CallState != "incall" && CallState != "calling")">
+            <button class="btn btn-danger" @onclick="Session.HangUpAsync"
+                    disabled="@(Session.Phase == CallPhase.Idle)">
                 <i class="icon-phone-hang-up"></i> Hang Up
             </button>
         </div>
 
-        @if (CallState == "incall")
+        @if (Session.Phase == CallPhase.InCall)
         {
             <div class="well">
                 <div class="status-section">
                     <div class="status-row">
-                        <span class="status-dot @(_rtcConnected ? "green" : "yellow")"></span>
-                        WebRTC: @(_rtcConnected ? "Connected" : "Connecting...")
+                        <span class="status-dot @(Session.RtcConnected ? "green" : "yellow")"></span>
+                        WebRTC: @(Session.RtcConnected ? "Connected" : "Connecting...")
                     </div>
                 </div>
             </div>
         }
 
         <div class="well user-list">
-            <h5>Online Users <small>(@Users.Count)</small></h5>
-            @if (!_connected)
+            <h5>Online Users <small>(@Session.Users.Count)</small></h5>
+            @if (Session.Transport != TransportState.Connected)
             {
                 <p class="text-muted">Waiting for connection...</p>
             }
-            else if (Users.Count <= 1)
+            else if (Session.Users.Count <= 1)
             {
                 <p class="text-muted">No other users online</p>
             }
             else
             {
                 <ul class="nav nav-list">
-                    @foreach (var user in Users)
+                    @foreach (var user in Session.Users)
                     {
-                        var isMe = user.ConnectionId == _myConnectionId;
+                        var isMe = user.ConnectionId == Session.MyConnectionId;
                         <li class="user-item @(isMe ? "me" : "")"
-                            @onclick="() => CallUser(user)"
-                            style="cursor: @(isMe || CallState != "idle" ? "default" : "pointer")">
+                            @onclick="() => Session.CallAsync(user)"
+                            style="cursor: @(isMe || Session.Phase != CallPhase.Idle ? "default" : "pointer")">
                             <i class="@(isMe ? "icon-user" : (user.InCall ? "icon-phone-3" : "icon-phone-4"))"></i>
                             @user.Username
                             <span class="badge @(user.InCall ? "badge-warning" : "badge-success")">
@@ -148,56 +146,46 @@
 
 @* ═══════════════════════════ Code ═══════════════════════════ *@
 @code {
-    // ── Enums ──
-    private enum ConnState { Initializing, Connected, Reconnecting, Disconnected }
-
-    // ── Services ──
-    private WebRTCService? _webRtc;
-    private SignalingService? _signaling;
-
-    // ── Connection State ──
-    private ConnState _connState = ConnState.Initializing;
-    private string _connMessage = "Initializing...";
-    private string _connBarClass = "initializing";
-    private string _connDotClass = "blue";
-    private bool _connected;
-    private string? _myConnectionId;
-
-    // ── Call State ──
-    private List<User> Users = new();
-    private string CallState = "idle";
-    private string StatusText = "Idle";
-    private User? CurrentPartner;
-    private bool _rtcConnected;
-    private bool _isMuted;
-    private DateTime? _callStartTime;
-    private TimeSpan _callDuration;
-    private CancellationTokenSource? _timerCts;
-
-    // ── Dialogs ──
+    // Home is a thin view: all call/transport state lives in CallSession.
     private bool _showNamePrompt = true;
     private bool _showIncomingDialog;
     private string _incomingCallerName = "";
-    private User? _incomingCaller;
 
-    // ── Lifecycle ──
-
-    protected override async Task OnInitializedAsync()
+    private string BarClass => Session.Transport switch
     {
-        _webRtc = new WebRTCService(JS);
-        await _webRtc.InitializeAsync();
+        TransportState.Connected => "connected",
+        TransportState.Reconnecting => "reconnecting",
+        TransportState.Disconnected => "disconnected",
+        _ => "initializing",
+    };
 
-        _webRtc.OnIceCandidate += async (partnerId, candidateJson) =>
-        {
-            if (_signaling != null)
-            {
-                var payload = candidateJson != null
-                    ? $"{{\"candidate\":{candidateJson}}}"
-                    : "{\"candidate\":null}";
-                await _signaling.SendSignalAsync(payload, partnerId);
-            }
-        };
+    private string DotClass => Session.Transport switch
+    {
+        TransportState.Connected => "green",
+        TransportState.Reconnecting => "yellow",
+        TransportState.Disconnected => "red",
+        _ => "blue",
+    };
+
+    protected override void OnInitialized()
+    {
+        Session.Changed += OnSessionChanged;
+        Session.IncomingCallReceived += OnIncomingCallReceived;
+        Session.TitleChanged += OnTitleChanged;
     }
+
+    // Session may notify from background threads (call timer, JS callbacks).
+    private void OnSessionChanged() => InvokeAsync(StateHasChanged);
+
+    private void OnIncomingCallReceived(User caller)
+    {
+        _incomingCallerName = caller.Username;
+        _showIncomingDialog = true;
+        InvokeAsync(StateHasChanged);
+    }
+
+    private void OnTitleChanged(string title)
+        => _ = JS.InvokeVoidSafeAsync("webrtcBridge.setTitle", title);
 
     // ── Username Prompt → Connect ──
 
@@ -207,298 +195,34 @@
         if (string.IsNullOrWhiteSpace(username))
             username = "User " + Random.Shared.Next(1000, 9999);
 
-        await ConnectAsync(username.Trim());
-    }
+        var hubUrl = Nav.ToAbsoluteUri("/Hubs/WebRTCHub").AbsoluteUri;
+        await Session.StartAsync(hubUrl, username.Trim());
 
-    private async Task ConnectAsync(string username)
-    {
-        SetConnectionState(ConnState.Initializing, "Requesting microphone access...", "initializing");
-
-        try
-        {
-            var deviceLabel = await _webRtc!.GetUserMediaAsync();
-            ToastService.ShowSuccess($"Microphone ready: {deviceLabel}");
-
-            SetConnectionState(ConnState.Initializing, "Connecting to signaling server...", "initializing");
-
-            var hubUrl = Nav.ToAbsoluteUri("/Hubs/WebRTCHub").AbsoluteUri;
-            _signaling = new SignalingService(JS);
-
-            _signaling.OnUserListUpdated += OnUserListUpdated;
-            _signaling.OnIncomingCall += OnIncomingCall;
-            _signaling.OnCallAccepted += OnCallAccepted;
-            _signaling.OnCallDeclined += OnCallDeclined;
-            _signaling.OnCallEnded += OnCallEnded;
-            _signaling.OnSignalReceived += OnSignalReceived;
-            _signaling.OnReconnecting += OnReconnecting;
-            _signaling.OnReconnected += OnReconnected;
-            _signaling.OnDisconnected += OnDisconnected;
-
-            await _signaling.StartAsync(hubUrl, username);
-            _myConnectionId = _signaling.MyConnectionId;
-
-            SetConnectionState(ConnState.Connected, $"Connected as {username}", "connected");
-            _connected = true;
-            CallState = "idle";
-            StatusText = "Idle";
-        }
-        catch (Exception ex)
-        {
-            SetConnectionState(ConnState.Disconnected, $"Connection failed: {ex.Message}", "disconnected");
-            ToastService.ShowError($"Failed to connect: {ex.Message}");
-
-            // Allow retry
-            await Task.Delay(2000);
+        // Allow retry when the handshake failed.
+        if (Session.Transport == TransportState.Disconnected)
             _showNamePrompt = true;
-        }
     }
 
-    // ── Connection State Helpers ──
-
-    private void SetConnectionState(ConnState state, string message, string barClass)
-    {
-        _connState = state;
-        _connMessage = message;
-        _connBarClass = barClass;
-        _connDotClass = state switch
-        {
-            ConnState.Connected => "green",
-            ConnState.Reconnecting => "yellow",
-            ConnState.Disconnected => "red",
-            _ => "blue"
-        };
-        StateHasChanged();
-    }
-
-    private Task OnReconnecting(string error)
-    {
-        SetConnectionState(ConnState.Reconnecting, "Connection lost. Reconnecting...", "reconnecting");
-        _connected = false;
-        ToastService.ShowWarning("SignalR connection lost. Reconnecting...");
-        return Task.CompletedTask;
-    }
-
-    private async Task OnReconnected(string connectionId)
-    {
-        _myConnectionId = connectionId;
-        SetConnectionState(ConnState.Connected, $"Reconnected!", "connected");
-        _connected = true;
-        ToastService.ShowSuccess("Reconnected to signaling server!");
-
-        // Re-join the hub to restore correct user list state
-        if (_signaling != null)
-            await _signaling.RejoinAsync();
-    }
-
-    private Task OnDisconnected(string error)
-    {
-        SetConnectionState(ConnState.Disconnected, $"Disconnected: {error}", "disconnected");
-        _connected = false;
-        CallState = "idle";
-        StatusText = "Disconnected";
-        ToastService.ShowError("Disconnected from signaling server.");
-        return Task.CompletedTask;
-    }
-
-    // ── User List ──
-
-    private Task OnUserListUpdated(List<User> users)
-    {
-        Users = users;
-        InvokeAsync(StateHasChanged);
-        return Task.CompletedTask;
-    }
-
-    // ── Call Flow ──
-
-    private async Task CallUser(User user)
-    {
-        if (!_connected || CallState != "idle" || user.ConnectionId == _myConnectionId)
-            return;
-
-        CallState = "calling";
-        StatusText = $"Calling {user.Username}...";
-        CurrentPartner = user;
-        StateHasChanged();
-
-        await _signaling!.CallUserAsync(user.ConnectionId);
-    }
-
-    private Task OnIncomingCall(User caller)
-    {
-        _incomingCaller = caller;
-        _incomingCallerName = caller.Username;
-        _showIncomingDialog = true;
-        InvokeAsync(StateHasChanged);
-
-        // Play ringtone and flash title
-        _ = _webRtc!.PlayRingtoneAsync();
-        _ = JS.InvokeVoidSafeAsync("webrtcBridge.setTitle", $"📞 Incoming Call — {caller.Username}");
-
-        return Task.CompletedTask;
-    }
+    // ── Incoming-call dialog ──
 
     private async Task OnCallAnswer(bool accepted)
     {
         _showIncomingDialog = false;
-        var caller = _incomingCaller;
-        _incomingCaller = null;
-
-        // Stop ringtone
-        await _webRtc!.StopRingtoneAsync();
-        await JS.InvokeVoidSafeAsync("webrtcBridge.setTitle", "WebRTC Audio Caller");
-
-        if (caller == null) return;
-
         if (accepted)
-        {
-            CallState = "incall";
-            StatusText = "In Call";
-            StateHasChanged();
-
-            await _signaling!.AnswerCallAsync(true, caller.ConnectionId);
-
-            await _webRtc!.CreatePeerConnectionAsync(caller.ConnectionId);
-            var offer = await _webRtc.CreateOfferAsync(caller.ConnectionId);
-            await _signaling.SendSignalAsync(offer, caller.ConnectionId);
-
-            StartCallTimer();
-        }
+            await Session.AcceptIncomingAsync();
         else
-        {
-            await _signaling!.AnswerCallAsync(false, caller.ConnectionId);
-        }
-    }
-
-    private async Task OnCallAccepted(User acceptingUser)
-    {
-        CallState = "incall";
-        StatusText = "In Call";
-        CurrentPartner = acceptingUser;
-        await InvokeAsync(StateHasChanged);
-
-        await _webRtc!.CreatePeerConnectionAsync(acceptingUser.ConnectionId);
-        var offer = await _webRtc.CreateOfferAsync(acceptingUser.ConnectionId);
-        await _signaling!.SendSignalAsync(offer, acceptingUser.ConnectionId);
-
-        StartCallTimer();
-    }
-
-    private async Task OnCallDeclined(User decliningUser, string reason)
-    {
-        CallState = "idle";
-        StatusText = "Idle";
-        CurrentPartner = null;
-        await InvokeAsync(StateHasChanged);
-        ToastService.ShowWarning(reason);
-        await _webRtc!.StopRingtoneAsync();
-        await JS.InvokeVoidSafeAsync("webrtcBridge.setTitle", "WebRTC Audio Caller");
-    }
-
-    private async Task HangUp()
-    {
-        if (CallState == "idle") return;
-
-        await _signaling!.HangUpAsync();
-        await _webRtc!.CloseAllConnectionsAsync();
-
-        CallState = "idle";
-        StatusText = "Idle";
-        CurrentPartner = null;
-        _rtcConnected = false;
-        _isMuted = false;
-        StopCallTimer();
-        await JS.InvokeVoidSafeAsync("webrtcBridge.setTitle", "WebRTC Audio Caller");
-    }
-
-    private async Task OnCallEnded(User signalingUser, string reason)
-    {
-        CallState = "idle";
-        StatusText = "Idle";
-        CurrentPartner = null;
-        _rtcConnected = false;
-        _isMuted = false;
-        StopCallTimer();
-        await _webRtc!.CloseAllConnectionsAsync();
-        await InvokeAsync(StateHasChanged);
-        ToastService.ShowInfo(reason);
-    }
-
-    // ── Call Controls ──
-
-    private async Task ToggleMute()
-    {
-        _isMuted = await _webRtc!.ToggleMuteAsync();
-    }
-
-    private void StartCallTimer()
-    {
-        _callStartTime = DateTime.Now;
-        _timerCts = new CancellationTokenSource();
-        _ = RunTimer(_timerCts.Token);
-    }
-
-    private void StopCallTimer()
-    {
-        _timerCts?.Cancel();
-        _timerCts?.Dispose();
-        _timerCts = null;
-        _callStartTime = null;
-        _callDuration = TimeSpan.Zero;
-    }
-
-    private async Task RunTimer(CancellationToken ct)
-    {
-        while (!ct.IsCancellationRequested && _callStartTime != null)
-        {
-            _callDuration = DateTime.Now - _callStartTime.Value;
-            await InvokeAsync(StateHasChanged);
-            await Task.Delay(1000, ct);
-        }
-    }
-
-    // ── WebRTC Signal Relay ──
-
-    private async Task OnSignalReceived(User signalingUser, string signal)
-    {
-        await _webRtc!.CreatePeerConnectionAsync(signalingUser.ConnectionId);
-
-        using var doc = JsonDocument.Parse(signal);
-        var root = doc.RootElement;
-
-        if (root.TryGetProperty("sdp", out var sdp))
-        {
-            var sdpJson = sdp.GetRawText();
-            await _webRtc.SetRemoteDescriptionAsync(signalingUser.ConnectionId, sdpJson);
-
-            using var sdpDoc = JsonDocument.Parse(sdpJson);
-            if (sdpDoc.RootElement.TryGetProperty("type", out var type) && type.GetString() == "offer")
-            {
-                var answer = await _webRtc.CreateAnswerAsync(signalingUser.ConnectionId);
-                await _signaling!.SendSignalAsync(answer, signalingUser.ConnectionId);
-            }
-
-            // SDP exchange complete → WebRTC is connecting
-            _rtcConnected = true;
-        }
-        else if (root.TryGetProperty("candidate", out var candidate))
-        {
-            if (candidate.ValueKind == JsonValueKind.Null)
-                await _webRtc.AddIceCandidateAsync(signalingUser.ConnectionId, null);
-            else
-                await _webRtc.AddIceCandidateAsync(signalingUser.ConnectionId, candidate.GetRawText());
-        }
+            await Session.DeclineIncomingAsync();
     }
 
     // ── Cleanup ──
 
-    public async ValueTask DisposeAsync()
+    public ValueTask DisposeAsync()
     {
-        StopCallTimer();
-        await _webRtc!.StopRingtoneAsync();
-        if (_signaling != null)
-            await _signaling.DisposeAsync();
-        if (_webRtc != null)
-            await _webRtc.DisposeAsync();
+        // The scoped CallSession outlives this component (circuit lifetime);
+        // only detach the render handlers. DI disposes the session itself.
+        Session.Changed -= OnSessionChanged;
+        Session.IncomingCallReceived -= OnIncomingCallReceived;
+        Session.TitleChanged -= OnTitleChanged;
+        return ValueTask.CompletedTask;
     }
 }
