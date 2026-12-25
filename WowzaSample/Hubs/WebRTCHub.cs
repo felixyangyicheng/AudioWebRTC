@@ -12,10 +12,12 @@ namespace WowzaSample.Hubs
     public class WebRTCHub : Hub<IWebRTCHub>
     {
         private readonly CallRegistry _registry;
+        private readonly IUserListBroadcaster _broadcaster;
 
-        public WebRTCHub(CallRegistry registry)
+        public WebRTCHub(CallRegistry registry, IUserListBroadcaster broadcaster)
         {
             _registry = registry;
+            _broadcaster = broadcaster;
         }
 
         public async Task Join(string username)
@@ -28,7 +30,7 @@ namespace WowzaSample.Hubs
             });
 
             // Send down the new list to all clients
-            await SendUserListUpdate();
+            SendUserListUpdate();
         }
 
         public override async Task OnDisconnectedAsync(Exception? exception)
@@ -40,7 +42,7 @@ namespace WowzaSample.Hubs
             _registry.RemoveUser(Context.ConnectionId);
 
             // Send down the new user list to all clients
-            await SendUserListUpdate();
+            SendUserListUpdate();
 
             await base.OnDisconnectedAsync(exception);
         }
@@ -124,7 +126,7 @@ namespace WowzaSample.Hubs
             await Clients.Client(targetConnectionId).callAccepted(callingUser);
 
             // Update the user list, since these two are now in a call
-            await SendUserListUpdate();
+            SendUserListUpdate();
         }
 
         public async Task HangUp()
@@ -148,7 +150,7 @@ namespace WowzaSample.Hubs
             // Remove all offers initiating from the caller
             _registry.RemoveOffersByCaller(callingUser.ConnectionId);
 
-            await SendUserListUpdate();
+            SendUserListUpdate();
         }
 
         // WebRTC Signal Handler
@@ -173,10 +175,12 @@ namespace WowzaSample.Hubs
 
         #region Private Helpers
 
-        private Task SendUserListUpdate()
+        private void SendUserListUpdate()
         {
-            // The snapshot recomputes InCall flags under the lock and is safe to serialize.
-            return Clients.All.updateUserList(_registry.GetUserListSnapshot());
+            // Coalesced broadcast: the broadcaster snapshots the registry
+            // (recomputing InCall flags under the lock) and sends at most one
+            // updateUserList frame per burst.
+            _broadcaster.NotifyChanged();
         }
 
         #endregion

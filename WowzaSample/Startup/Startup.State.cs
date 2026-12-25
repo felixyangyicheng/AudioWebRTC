@@ -9,6 +9,9 @@ internal static partial class AppConfiguration
         // Thread-safe in-memory state for the signaling hub (users / calls / offers).
         builder.Services.AddSingleton<CallRegistry>();
 
+        // Coalesced updateUserList fan-out (perf P2).
+        builder.Services.AddSingleton<IUserListBroadcaster, UserListBroadcaster>();
+
         // Toast notification service (scoped per circuit)
         builder.Services.AddScoped<ToastService>();
 

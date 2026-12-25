@@ -1,6 +1,5 @@
 using Microsoft.AspNetCore.SignalR;
 using Moq;
-using System.Linq.Expressions;
 using WowzaSample.Hubs;
 using WowzaSample.Models;
 using WowzaSample.Services;
@@ -25,8 +24,8 @@ public class WebRTCHubTests
         public CallRegistry Registry { get; } = new();
 
         public Mock<IHubCallerClients<IWebRTCHub>> ClientsMock { get; } = new();
-        public Mock<IWebRTCHub> AllProxy { get; } = new();
         public Mock<IWebRTCHub> CallerProxy { get; } = new();
+        public Mock<IUserListBroadcaster> BroadcasterMock { get; } = new();
         public Dictionary<string, Mock<IWebRTCHub>> ClientProxies { get; } = new();
 
         public void AddUser(string username, string connId)
@@ -55,7 +54,6 @@ public class WebRTCHubTests
 
         public WebRTCHub Build()
         {
-            ClientsMock.Setup(c => c.All).Returns(AllProxy.Object);
             ClientsMock.Setup(c => c.Caller).Returns(CallerProxy.Object);
             ClientsMock
                 .Setup(c => c.Client(It.IsAny<string>()))
@@ -71,7 +69,7 @@ public class WebRTCHubTests
 
             var groupsMock = new Mock<IGroupManager>();
 
-            var hub = new WebRTCHub(Registry)
+            var hub = new WebRTCHub(Registry, BroadcasterMock.Object)
             {
                 Clients = ClientsMock.Object,
                 Context = contextMock.Object,
@@ -79,12 +77,6 @@ public class WebRTCHubTests
             };
             return hub;
         }
-
-        /// <summary>Matches a broadcast payload that contains the same users as the registry.</summary>
-        public Expression<Func<IWebRTCHub, Task>> UserListBroadcast() =>
-            p => p.updateUserList(It.Is<List<User>>(l =>
-                l.OrderBy(u => u.ConnectionId).SequenceEqual(
-                    Registry.SnapshotUsers().OrderBy(u => u.ConnectionId))));
     }
 
     // ────────────────────────────── Join ──────────────────────────────
@@ -102,8 +94,7 @@ public class WebRTCHubTests
         Assert.Equal(CallerId, user.ConnectionId);
         Assert.False(user.InCall);
 
-        b.AllProxy.Verify(p => p.updateUserList(It.Is<List<User>>(
-            l => l.Count == 1 && l[0].Username == "Alice")), Times.Once);
+        b.BroadcasterMock.Verify(x => x.NotifyChanged(), Times.Once);
     }
 
     [Fact]
@@ -231,7 +222,7 @@ public class WebRTCHubTests
             Times.Once);
 
         // User list updated
-        b.AllProxy.Verify(b.UserListBroadcast(), Times.AtLeastOnce);
+        b.BroadcasterMock.Verify(x => x.NotifyChanged(), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -363,7 +354,7 @@ public class WebRTCHubTests
             Times.Once);
 
         // User list updated
-        b.AllProxy.Verify(b.UserListBroadcast(), Times.AtLeastOnce);
+        b.BroadcasterMock.Verify(x => x.NotifyChanged(), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -381,7 +372,7 @@ public class WebRTCHubTests
         // No calls to clean up
         Assert.Empty(b.Registry.SnapshotCalls());
 
-        b.AllProxy.Verify(b.UserListBroadcast(), Times.Once);
+        b.BroadcasterMock.Verify(x => x.NotifyChanged(), Times.Once);
     }
 
     [Fact]
@@ -394,7 +385,7 @@ public class WebRTCHubTests
         var ex = await Record.ExceptionAsync(() => hub.HangUp());
         Assert.Null(ex);
 
-        b.AllProxy.Verify(p => p.updateUserList(It.IsAny<List<User>>()), Times.Never);
+        b.BroadcasterMock.Verify(x => x.NotifyChanged(), Times.Never);
     }
 
     [Fact]
@@ -504,7 +495,7 @@ public class WebRTCHubTests
             Times.Once);
 
         // User list broadcast
-        b.AllProxy.Verify(b.UserListBroadcast(), Times.AtLeastOnce);
+        b.BroadcasterMock.Verify(x => x.NotifyChanged(), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -517,6 +508,6 @@ public class WebRTCHubTests
         await hub.OnDisconnectedAsync(null);
 
         Assert.Empty(b.Registry.SnapshotUsers());
-        b.AllProxy.Verify(b.UserListBroadcast(), Times.AtLeastOnce);
+        b.BroadcasterMock.Verify(x => x.NotifyChanged(), Times.AtLeastOnce);
     }
 }
