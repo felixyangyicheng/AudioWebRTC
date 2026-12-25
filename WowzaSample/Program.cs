@@ -1,9 +1,9 @@
-﻿using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using System.Collections.Generic;
 using WowzaSample.Hubs;
-using WowzaSample.Models;
+using WowzaSample.Services;
 using WowzaSample.Components;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -30,10 +30,8 @@ builder.Services.AddRazorComponents()
     .AddInteractiveServerComponents()
     .AddInteractiveWebAssemblyComponents();
 
-// In-memory singleton state for active calls
-builder.Services.AddSingleton<List<User>>();
-builder.Services.AddSingleton<List<UserCall>>();
-builder.Services.AddSingleton<List<CallOffer>>();
+// Thread-safe in-memory state for the signaling hub (users / calls / offers).
+builder.Services.AddSingleton<CallRegistry>();
 
 // Toast notification service (scoped per circuit)
 builder.Services.AddScoped<WowzaSample.Components.Dialogs.ToastService>();

@@ -1,29 +1,27 @@
-﻿using Microsoft.AspNetCore.SignalR;
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Threading.Tasks;
+using Microsoft.AspNetCore.SignalR;
 using WowzaSample.Models;
+using WowzaSample.Services;
 
 namespace WowzaSample.Hubs
 {
+    /// <summary>
+    /// Signaling state machine. All shared state lives in the thread-safe
+    /// <see cref="CallRegistry"/> singleton; this class only validates and
+    /// emits client events.
+    /// </summary>
     public class WebRTCHub : Hub<IWebRTCHub>
     {
-        private readonly List<User> _Users;
-        private readonly List<UserCall> _UserCalls;
-        private readonly List<CallOffer> _CallOffers;
+        private readonly CallRegistry _registry;
 
-        public WebRTCHub(List<User> users, List<UserCall> userCalls, List<CallOffer> callOffers)
+        public WebRTCHub(CallRegistry registry)
         {
-            _Users = users;
-            _UserCalls = userCalls;
-            _CallOffers = callOffers;
+            _registry = registry;
         }
 
         public async Task Join(string username)
         {
             // Add the new user
-            _Users.Add(new User
+            _registry.AddUser(new User
             {
                 Username = username,
                 ConnectionId = Context.ConnectionId
@@ -39,7 +37,7 @@ namespace WowzaSample.Hubs
             await HangUp(); // Gets the user from "Context" which is available in the whole hub
 
             // Remove the user
-            _Users.RemoveAll(u => u.ConnectionId == Context.ConnectionId);
+            _registry.RemoveUser(Context.ConnectionId);
 
             // Send down the new user list to all clients
             await SendUserListUpdate();
@@ -49,8 +47,8 @@ namespace WowzaSample.Hubs
 
         public async Task CallUser(User targetConnectionId)
         {
-            var callingUser = _Users.SingleOrDefault(u => u.ConnectionId == Context.ConnectionId);
-            var targetUser = _Users.SingleOrDefault(u => u.ConnectionId == targetConnectionId.ConnectionId);
+            var callingUser = _registry.FindUser(Context.ConnectionId);
+            var targetUser = _registry.FindUser(targetConnectionId.ConnectionId);
 
             // Make sure the person we are trying to call is still here
             if (targetUser == null)
@@ -61,7 +59,7 @@ namespace WowzaSample.Hubs
             }
 
             // And that they aren't already in a call
-            if (GetUserCall(targetUser.ConnectionId) != null)
+            if (_registry.IsInCall(targetUser.ConnectionId))
             {
                 await Clients.Caller.callDeclined(targetConnectionId, string.Format("{0} is already in a call.", targetUser.Username));
                 return;
@@ -71,23 +69,16 @@ namespace WowzaSample.Hubs
             if (callingUser != null)
             {
                 await Clients.Client(targetConnectionId.ConnectionId).incomingCall(callingUser);
-            }
 
-            // Create an offer
-            if (callingUser != null)
-            {
-                _CallOffers.Add(new CallOffer
-                {
-                    Caller = callingUser,
-                    Callee = targetUser
-                });
+                // Create an offer
+                _registry.AddOffer(callingUser, targetUser);
             }
         }
 
         public async Task AnswerCall(bool acceptCall, User targetConnectionId)
         {
-            var callingUser = _Users.SingleOrDefault(u => u.ConnectionId == Context.ConnectionId);
-            var targetUser = _Users.SingleOrDefault(u => u.ConnectionId == targetConnectionId.ConnectionId);
+            var callingUser = _registry.FindUser(Context.ConnectionId);   // the answerer
+            var targetUser = _registry.FindUser(targetConnectionId.ConnectionId); // the original caller
 
             // This can only happen if the server-side came down and clients were cleared, while the user
             // still held their browser session.
@@ -111,68 +102,51 @@ namespace WowzaSample.Hubs
             }
 
             // Make sure there is still an active offer.  If there isn't, then the other use hung up before the Callee answered.
-            var offerCount = _CallOffers.RemoveAll(c => c.Callee.ConnectionId == callingUser.ConnectionId
-                                                  && c.Caller.ConnectionId == targetUser.ConnectionId);
+            var offerCount = _registry.RemoveOffer(targetUser.ConnectionId, callingUser.ConnectionId);
             if (offerCount < 1)
             {
                 await Clients.Caller.callEnded(targetConnectionId, string.Format("{0} has already hung up.", targetUser.Username));
                 return;
             }
 
-            // And finally... make sure the user hasn't accepted another call already
-            if (GetUserCall(targetUser.ConnectionId) != null)
+            // Atomically claim the call: fails if either party is already in one
+            // (the original caller having accepted someone else's call is the common case).
+            if (!_registry.TryStartCall(callingUser, targetUser))
             {
-                // And that they aren't already in a call
                 await Clients.Caller.callDeclined(targetConnectionId, string.Format("{0} chose to accept someone elses call instead of yours :(", targetUser.Username));
                 return;
             }
 
             // Remove all the other offers for the call initiator, in case they have multiple calls out
-            _CallOffers.RemoveAll(c => c.Caller.ConnectionId == targetUser.ConnectionId);
-
-            // Create a new call to match these folks up
-            _UserCalls.Add(new UserCall
-            {
-                Users = new List<User> { callingUser, targetUser }
-            });
+            _registry.RemoveOffersByCaller(targetUser.ConnectionId);
 
             // Tell the original caller that the call was accepted
             await Clients.Client(targetConnectionId.ConnectionId).callAccepted(callingUser);
 
-            // Update the user list, since thes two are now in a call
+            // Update the user list, since these two are now in a call
             await SendUserListUpdate();
         }
 
         public async Task HangUp()
         {
-            var callingUser = _Users.SingleOrDefault(u => u.ConnectionId == Context.ConnectionId);
+            var callingUser = _registry.FindUser(Context.ConnectionId);
 
             if (callingUser == null)
             {
                 return;
             }
 
-            var currentCall = GetUserCall(callingUser.ConnectionId);
+            // Leave the call (if any); the registry drops it when fewer than two remain
+            var peers = _registry.LeaveCall(callingUser.ConnectionId);
 
-            // Send a hang up message to each user in the call, if there is one
-            if (currentCall != null)
+            // Send a hang up message to each user still in the call
+            foreach (var user in peers)
             {
-                foreach (var user in currentCall.Users.Where(u => u.ConnectionId != callingUser.ConnectionId))
-                {
-                    await Clients.Client(user.ConnectionId).callEnded(callingUser, string.Format("{0} has hung up.", callingUser.Username));
-                }
-
-                // Remove the call from the list if there is only one (or none) person left.  This should
-                // always trigger now, but will be useful when we implement conferencing.
-                currentCall.Users.RemoveAll(u => u.ConnectionId == callingUser.ConnectionId);
-                if (currentCall.Users.Count < 2)
-                {
-                    _UserCalls.Remove(currentCall);
-                }
+                await Clients.Client(user.ConnectionId).callEnded(callingUser, string.Format("{0} has hung up.", callingUser.Username));
             }
 
             // Remove all offers initiating from the caller
-            _CallOffers.RemoveAll(c => c.Caller.ConnectionId == callingUser.ConnectionId);
+            _registry.RemoveOffersByCaller(callingUser.ConnectionId);
 
             await SendUserListUpdate();
         }
@@ -180,8 +154,8 @@ namespace WowzaSample.Hubs
         // WebRTC Signal Handler
         public async Task SendSignal(string signal, string targetConnectionId)
         {
-            var callingUser = _Users.SingleOrDefault(u => u.ConnectionId == Context.ConnectionId);
-            var targetUser = _Users.SingleOrDefault(u => u.ConnectionId == targetConnectionId);
+            var callingUser = _registry.FindUser(Context.ConnectionId);
+            var targetUser = _registry.FindUser(targetConnectionId);
 
             // Make sure both users are valid
             if (callingUser == null || targetUser == null)
@@ -189,11 +163,8 @@ namespace WowzaSample.Hubs
                 return;
             }
 
-            // Make sure that the person sending the signal is in a call
-            var userCall = GetUserCall(callingUser.ConnectionId);
-
-            // ...and that the target is the one they are in a call with
-            if (userCall != null && userCall.Users.Exists(u => u.ConnectionId == targetUser.ConnectionId))
+            // Signal relay is only allowed between two users that share an active call
+            if (_registry.AreInSameCall(callingUser.ConnectionId, targetUser.ConnectionId))
             {
                 // These folks are in a call together, let's let em talk WebRTC
                 await Clients.Client(targetConnectionId).receiveSignal(callingUser, signal);
@@ -202,17 +173,10 @@ namespace WowzaSample.Hubs
 
         #region Private Helpers
 
-        private async Task SendUserListUpdate()
+        private Task SendUserListUpdate()
         {
-            _Users.ForEach(u => u.InCall = (GetUserCall(u.ConnectionId) != null));
-            await Clients.All.updateUserList(_Users);
-        }
-
-        private UserCall? GetUserCall(string connectionId)
-        {
-            var matchingCall =
-                _UserCalls.SingleOrDefault(uc => uc.Users.SingleOrDefault(u => u.ConnectionId == connectionId) != null);
-            return matchingCall;
+            // The snapshot recomputes InCall flags under the lock and is safe to serialize.
+            return Clients.All.updateUserList(_registry.GetUserListSnapshot());
         }
 
         #endregion

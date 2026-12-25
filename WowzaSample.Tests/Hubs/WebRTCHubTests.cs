@@ -1,7 +1,9 @@
 using Microsoft.AspNetCore.SignalR;
 using Moq;
+using System.Linq.Expressions;
 using WowzaSample.Hubs;
 using WowzaSample.Models;
+using WowzaSample.Services;
 
 using Xunit;
 
@@ -13,16 +15,14 @@ public class WebRTCHubTests
     private const string TargetId = "conn-target";
 
     /// <summary>
-    /// Creates a WebRTCHub wired to mocks, plus the shared in-memory collections.
+    /// Creates a WebRTCHub wired to mocks plus the shared <see cref="CallRegistry"/>.
     /// Returns a builder so each test can customize before calling .Build().
     /// </summary>
     private static HubBuilder CreateHub(string connectionId) => new(connectionId);
 
     private sealed class HubBuilder(string connectionId)
     {
-        public List<User> Users { get; } = [];
-        public List<UserCall> UserCalls { get; } = [];
-        public List<CallOffer> CallOffers { get; } = [];
+        public CallRegistry Registry { get; } = new();
 
         public Mock<IHubCallerClients<IWebRTCHub>> ClientsMock { get; } = new();
         public Mock<IWebRTCHub> AllProxy { get; } = new();
@@ -31,28 +31,26 @@ public class WebRTCHubTests
 
         public void AddUser(string username, string connId)
         {
-            Users.Add(new User { Username = username, ConnectionId = connId });
+            Registry.AddUser(new User { Username = username, ConnectionId = connId });
         }
 
         public void AddCall(string callerConnId, string targetConnId)
         {
-            var caller = Users.FirstOrDefault(u => u.ConnectionId == callerConnId)
+            var caller = Registry.FindUser(callerConnId)
                          ?? new User { Username = callerConnId, ConnectionId = callerConnId };
-            var target = Users.FirstOrDefault(u => u.ConnectionId == targetConnId)
+            var target = Registry.FindUser(targetConnId)
                          ?? new User { Username = targetConnId, ConnectionId = targetConnId };
-            UserCalls.Add(new UserCall
-            {
-                Users = [caller, target]
-            });
+            Assert.True(Registry.TryStartCall(caller, target),
+                "Setup failed: either user is already in a call.");
         }
 
         public void AddOffer(string callerConnId, string targetConnId)
         {
-            var caller = Users.FirstOrDefault(u => u.ConnectionId == callerConnId)
+            var caller = Registry.FindUser(callerConnId)
                          ?? new User { Username = callerConnId, ConnectionId = callerConnId };
-            var target = Users.FirstOrDefault(u => u.ConnectionId == targetConnId)
+            var target = Registry.FindUser(targetConnId)
                          ?? new User { Username = targetConnId, ConnectionId = targetConnId };
-            CallOffers.Add(new CallOffer { Caller = caller, Callee = target });
+            Registry.AddOffer(caller, target);
         }
 
         public WebRTCHub Build()
@@ -73,7 +71,7 @@ public class WebRTCHubTests
 
             var groupsMock = new Mock<IGroupManager>();
 
-            var hub = new WebRTCHub(Users, UserCalls, CallOffers)
+            var hub = new WebRTCHub(Registry)
             {
                 Clients = ClientsMock.Object,
                 Context = contextMock.Object,
@@ -81,6 +79,12 @@ public class WebRTCHubTests
             };
             return hub;
         }
+
+        /// <summary>Matches a broadcast payload that contains the same users as the registry.</summary>
+        public Expression<Func<IWebRTCHub, Task>> UserListBroadcast() =>
+            p => p.updateUserList(It.Is<List<User>>(l =>
+                l.OrderBy(u => u.ConnectionId).SequenceEqual(
+                    Registry.SnapshotUsers().OrderBy(u => u.ConnectionId))));
     }
 
     // ────────────────────────────── Join ──────────────────────────────
@@ -93,12 +97,13 @@ public class WebRTCHubTests
 
         await hub.Join("Alice");
 
-        var user = Assert.Single(b.Users);
+        var user = Assert.Single(b.Registry.SnapshotUsers());
         Assert.Equal("Alice", user.Username);
         Assert.Equal(CallerId, user.ConnectionId);
         Assert.False(user.InCall);
 
-        b.AllProxy.Verify(p => p.updateUserList(b.Users), Times.Once);
+        b.AllProxy.Verify(p => p.updateUserList(It.Is<List<User>>(
+            l => l.Count == 1 && l[0].Username == "Alice")), Times.Once);
     }
 
     [Fact]
@@ -110,8 +115,9 @@ public class WebRTCHubTests
 
         await hub.Join("Bob");
 
-        Assert.Equal(2, b.Users.Count);
-        Assert.Equal("Bob", b.Users[1].Username);
+        var users = b.Registry.SnapshotUsers();
+        Assert.Equal(2, users.Count);
+        Assert.Contains(users, u => u.Username == "Bob" && u.ConnectionId == TargetId);
     }
 
     // ────────────────────────────── CallUser ──────────────────────────────
@@ -127,7 +133,7 @@ public class WebRTCHubTests
         await hub.CallUser(new User { ConnectionId = TargetId });
 
         // Offer created
-        var offer = Assert.Single(b.CallOffers);
+        var offer = Assert.Single(b.Registry.SnapshotOffers());
         Assert.Equal(CallerId, offer.Caller.ConnectionId);
         Assert.Equal(TargetId, offer.Callee.ConnectionId);
 
@@ -152,9 +158,11 @@ public class WebRTCHubTests
         var targetArg = new User { ConnectionId = "nonexistent" };
         await hub.CallUser(targetArg);
 
-        Assert.Empty(b.CallOffers);
+        Assert.Empty(b.Registry.SnapshotOffers());
         b.CallerProxy.Verify(
-            p => p.callDeclined(targetArg, "The user you called has left."),
+            p => p.callDeclined(
+                It.Is<User>(u => u.ConnectionId == "nonexistent"),
+                "The user you called has left."),
             Times.Once);
     }
 
@@ -169,7 +177,7 @@ public class WebRTCHubTests
 
         await hub.CallUser(new User { ConnectionId = TargetId });
 
-        Assert.Empty(b.CallOffers);
+        Assert.Empty(b.Registry.SnapshotOffers());
         b.CallerProxy.Verify(
             p => p.callDeclined(
                 It.IsAny<User>(),
@@ -189,7 +197,7 @@ public class WebRTCHubTests
         await hub.CallUser(new User { ConnectionId = TargetId });
 
         // No offer should be created since the caller is unknown
-        Assert.Empty(b.CallOffers);
+        Assert.Empty(b.Registry.SnapshotOffers());
 
         // Target does NOT receive incomingCall
         Assert.False(b.ClientProxies.ContainsKey(TargetId));
@@ -210,12 +218,12 @@ public class WebRTCHubTests
         await hub.AnswerCall(true, new User { ConnectionId = CallerId });
 
         // UserCall created
-        var call = Assert.Single(b.UserCalls);
+        var call = Assert.Single(b.Registry.SnapshotCalls());
         Assert.Contains(call.Users, u => u.ConnectionId == CallerId);
         Assert.Contains(call.Users, u => u.ConnectionId == TargetId);
 
         // Offer removed
-        Assert.Empty(b.CallOffers);
+        Assert.Empty(b.Registry.SnapshotOffers());
 
         // Alice (original caller) notified
         var callerProxy = b.ClientProxies[CallerId];
@@ -224,7 +232,7 @@ public class WebRTCHubTests
             Times.Once);
 
         // User list updated
-        b.AllProxy.Verify(p => p.updateUserList(b.Users), Times.AtLeastOnce);
+        b.AllProxy.Verify(b.UserListBroadcast(), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -238,7 +246,7 @@ public class WebRTCHubTests
 
         await hub.AnswerCall(false, new User { ConnectionId = CallerId });
 
-        Assert.Empty(b.UserCalls);
+        Assert.Empty(b.Registry.SnapshotCalls());
 
         var callerProxy = b.ClientProxies[CallerId];
         callerProxy.Verify(
@@ -259,7 +267,7 @@ public class WebRTCHubTests
 
         await hub.AnswerCall(true, new User { ConnectionId = CallerId });
 
-        Assert.Empty(b.UserCalls);
+        Assert.Empty(b.Registry.SnapshotCalls());
         b.CallerProxy.Verify(
             p => p.callEnded(
                 It.IsAny<User>(),
@@ -278,7 +286,7 @@ public class WebRTCHubTests
 
         await hub.AnswerCall(true, new User { ConnectionId = CallerId });
 
-        Assert.Empty(b.UserCalls);
+        Assert.Empty(b.Registry.SnapshotCalls());
         b.CallerProxy.Verify(
             p => p.callEnded(
                 It.IsAny<User>(),
@@ -302,7 +310,7 @@ public class WebRTCHubTests
         await hub.AnswerCall(true, new User { ConnectionId = CallerId });
 
         // The new call should NOT be created
-        Assert.Single(b.UserCalls); // Only the pre-existing Charlie call
+        Assert.Single(b.Registry.SnapshotCalls()); // Only the pre-existing Charlie call
 
         b.CallerProxy.Verify(
             p => p.callDeclined(
@@ -322,7 +330,7 @@ public class WebRTCHubTests
 
         await hub.AnswerCall(true, new User { ConnectionId = TargetId });
 
-        Assert.Empty(b.UserCalls);
+        Assert.Empty(b.Registry.SnapshotCalls());
         // Hub sends callEnded because the other party has left
         b.CallerProxy.Verify(
             p => p.callEnded(
@@ -345,7 +353,7 @@ public class WebRTCHubTests
         await hub.HangUp();
 
         // Call removed
-        Assert.Empty(b.UserCalls);
+        Assert.Empty(b.Registry.SnapshotCalls());
 
         // Peer notified
         var targetProxy = b.ClientProxies[TargetId];
@@ -356,7 +364,7 @@ public class WebRTCHubTests
             Times.Once);
 
         // User list updated
-        b.AllProxy.Verify(p => p.updateUserList(b.Users), Times.AtLeastOnce);
+        b.AllProxy.Verify(b.UserListBroadcast(), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -370,11 +378,11 @@ public class WebRTCHubTests
         await hub.HangUp();
 
         // Offers cleaned up
-        Assert.Empty(b.CallOffers);
+        Assert.Empty(b.Registry.SnapshotOffers());
         // No calls to clean up
-        Assert.Empty(b.UserCalls);
+        Assert.Empty(b.Registry.SnapshotCalls());
 
-        b.AllProxy.Verify(p => p.updateUserList(b.Users), Times.Once);
+        b.AllProxy.Verify(b.UserListBroadcast(), Times.Once);
     }
 
     [Fact]
@@ -402,7 +410,7 @@ public class WebRTCHubTests
 
         await hub.HangUp();
 
-        Assert.Empty(b.CallOffers);
+        Assert.Empty(b.Registry.SnapshotOffers());
     }
 
     // ────────────────────────────── SendSignal ──────────────────────────────
@@ -483,10 +491,10 @@ public class WebRTCHubTests
         await hub.OnDisconnectedAsync(null);
 
         // User removed from list
-        Assert.DoesNotContain(b.Users, u => u.ConnectionId == CallerId);
+        Assert.DoesNotContain(b.Registry.SnapshotUsers(), u => u.ConnectionId == CallerId);
 
         // Call cleaned up
-        Assert.Empty(b.UserCalls);
+        Assert.Empty(b.Registry.SnapshotCalls());
 
         // Peer notified
         var targetProxy = b.ClientProxies[TargetId];
@@ -497,7 +505,7 @@ public class WebRTCHubTests
             Times.Once);
 
         // User list broadcast
-        b.AllProxy.Verify(p => p.updateUserList(b.Users), Times.AtLeastOnce);
+        b.AllProxy.Verify(b.UserListBroadcast(), Times.AtLeastOnce);
     }
 
     [Fact]
@@ -509,7 +517,7 @@ public class WebRTCHubTests
 
         await hub.OnDisconnectedAsync(null);
 
-        Assert.Empty(b.Users);
-        b.AllProxy.Verify(p => p.updateUserList(b.Users), Times.AtLeastOnce);
+        Assert.Empty(b.Registry.SnapshotUsers());
+        b.AllProxy.Verify(b.UserListBroadcast(), Times.AtLeastOnce);
     }
 }
