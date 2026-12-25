@@ -11,10 +11,10 @@ namespace WowzaSample.Hubs
     /// </summary>
     public class WebRTCHub : Hub<IWebRTCHub>
     {
-        private readonly CallRegistry _registry;
+        private readonly ICallRegistry _registry;
         private readonly IUserListBroadcaster _broadcaster;
 
-        public WebRTCHub(CallRegistry registry, IUserListBroadcaster broadcaster)
+        public WebRTCHub(ICallRegistry registry, IUserListBroadcaster broadcaster)
         {
             _registry = registry;
             _broadcaster = broadcaster;
@@ -23,7 +23,7 @@ namespace WowzaSample.Hubs
         public async Task Join(string username)
         {
             // Add the new user
-            _registry.AddUser(new User
+            await _registry.AddUserAsync(new User
             {
                 Username = username,
                 ConnectionId = Context.ConnectionId
@@ -39,7 +39,7 @@ namespace WowzaSample.Hubs
             await HangUp(); // Gets the user from "Context" which is available in the whole hub
 
             // Remove the user
-            _registry.RemoveUser(Context.ConnectionId);
+            await _registry.RemoveUserAsync(Context.ConnectionId);
 
             // Send down the new user list to all clients
             SendUserListUpdate();
@@ -49,8 +49,8 @@ namespace WowzaSample.Hubs
 
         public async Task CallUser(string targetConnectionId)
         {
-            var callingUser = _registry.FindUser(Context.ConnectionId);
-            var targetUser = _registry.FindUser(targetConnectionId);
+            var callingUser = await _registry.FindUserAsync(Context.ConnectionId);
+            var targetUser = await _registry.FindUserAsync(targetConnectionId);
 
             // Make sure the person we are trying to call is still here
             if (targetUser == null)
@@ -61,7 +61,7 @@ namespace WowzaSample.Hubs
             }
 
             // And that they aren't already in a call
-            if (_registry.IsInCall(targetUser.ConnectionId))
+            if (await _registry.IsInCallAsync(targetUser.ConnectionId))
             {
                 await Clients.Caller.callDeclined(targetUser, string.Format("{0} is already in a call.", targetUser.Username));
                 return;
@@ -73,14 +73,14 @@ namespace WowzaSample.Hubs
                 await Clients.Client(targetConnectionId).incomingCall(callingUser);
 
                 // Create an offer
-                _registry.AddOffer(callingUser, targetUser);
+                await _registry.AddOfferAsync(callingUser, targetUser);
             }
         }
 
         public async Task AnswerCall(bool acceptCall, string targetConnectionId)
         {
-            var callingUser = _registry.FindUser(Context.ConnectionId);   // the answerer
-            var targetUser = _registry.FindUser(targetConnectionId); // the original caller
+            var callingUser = await _registry.FindUserAsync(Context.ConnectionId);   // the answerer
+            var targetUser = await _registry.FindUserAsync(targetConnectionId); // the original caller
 
             // This can only happen if the server-side came down and clients were cleared, while the user
             // still held their browser session.
@@ -104,7 +104,7 @@ namespace WowzaSample.Hubs
             }
 
             // Make sure there is still an active offer.  If there isn't, then the other use hung up before the Callee answered.
-            var offerCount = _registry.RemoveOffer(targetUser.ConnectionId, callingUser.ConnectionId);
+            var offerCount = await _registry.RemoveOfferAsync(targetUser.ConnectionId, callingUser.ConnectionId);
             if (offerCount < 1)
             {
                 await Clients.Caller.callEnded(targetUser, string.Format("{0} has already hung up.", targetUser.Username));
@@ -113,14 +113,14 @@ namespace WowzaSample.Hubs
 
             // Atomically claim the call: fails if either party is already in one
             // (the original caller having accepted someone else's call is the common case).
-            if (!_registry.TryStartCall(callingUser, targetUser))
+            if (!await _registry.TryStartCallAsync(callingUser, targetUser))
             {
                 await Clients.Caller.callDeclined(targetUser, string.Format("{0} chose to accept someone elses call instead of yours :(", targetUser.Username));
                 return;
             }
 
             // Remove all the other offers for the call initiator, in case they have multiple calls out
-            _registry.RemoveOffersByCaller(targetUser.ConnectionId);
+            await _registry.RemoveOffersByCallerAsync(targetUser.ConnectionId);
 
             // Tell the original caller that the call was accepted
             await Clients.Client(targetConnectionId).callAccepted(callingUser);
@@ -131,7 +131,7 @@ namespace WowzaSample.Hubs
 
         public async Task HangUp()
         {
-            var callingUser = _registry.FindUser(Context.ConnectionId);
+            var callingUser = await _registry.FindUserAsync(Context.ConnectionId);
 
             if (callingUser == null)
             {
@@ -139,7 +139,7 @@ namespace WowzaSample.Hubs
             }
 
             // Leave the call (if any); the registry drops it when fewer than two remain
-            var peers = _registry.LeaveCall(callingUser.ConnectionId);
+            var peers = await _registry.LeaveCallAsync(callingUser.ConnectionId);
 
             // Send a hang up message to each user still in the call
             foreach (var user in peers)
@@ -148,7 +148,7 @@ namespace WowzaSample.Hubs
             }
 
             // Remove all offers initiating from the caller
-            _registry.RemoveOffersByCaller(callingUser.ConnectionId);
+            await _registry.RemoveOffersByCallerAsync(callingUser.ConnectionId);
 
             SendUserListUpdate();
         }
@@ -156,8 +156,8 @@ namespace WowzaSample.Hubs
         // WebRTC Signal Handler
         public async Task SendSignal(string signal, string targetConnectionId)
         {
-            var callingUser = _registry.FindUser(Context.ConnectionId);
-            var targetUser = _registry.FindUser(targetConnectionId);
+            var callingUser = await _registry.FindUserAsync(Context.ConnectionId);
+            var targetUser = await _registry.FindUserAsync(targetConnectionId);
 
             // Make sure both users are valid
             if (callingUser == null || targetUser == null)
@@ -166,7 +166,7 @@ namespace WowzaSample.Hubs
             }
 
             // Signal relay is only allowed between two users that share an active call
-            if (_registry.AreInSameCall(callingUser.ConnectionId, targetUser.ConnectionId))
+            if (await _registry.AreInSameCallAsync(callingUser.ConnectionId, targetUser.ConnectionId))
             {
                 // These folks are in a call together, let's let em talk WebRTC
                 await Clients.Client(targetConnectionId).receiveSignal(callingUser, signal);

@@ -17,7 +17,7 @@ namespace WowzaSample.Services;
 /// lookup and teardown O(1); only the offer list is scanned linearly (it is
 /// bounded by pending invitations and tiny in practice).
 /// </summary>
-public sealed class CallRegistry
+public sealed class CallRegistry : ICallRegistry
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, User> _users = new();   // key: ConnectionId
@@ -89,6 +89,15 @@ public sealed class CallRegistry
     {
         lock (_gate)
         {
+            // One pending offer per caller->callee pair (matches the Redis
+            // implementation's HSETNX semantics, P15).
+            if (_offers.Exists(o =>
+                    o.Caller.ConnectionId == caller.ConnectionId &&
+                    o.Callee.ConnectionId == callee.ConnectionId))
+            {
+                return;
+            }
+
             _offers.Add(new CallOffer { Caller = caller, Callee = callee });
         }
     }
@@ -186,4 +195,24 @@ public sealed class CallRegistry
             return _offers.ToList();
         }
     }
+
+    // ── ICallRegistry async surface (perf/scale P15) ──────────────────────
+    // The in-process implementation is fully synchronous; these explicit
+    // implementations exist so hub/broadcaster can program against the async
+    // distributed contract (RedisCallRegistry) without two code paths.
+
+    ValueTask ICallRegistry.AddUserAsync(User user) { AddUser(user); return default; }
+    ValueTask ICallRegistry.RemoveUserAsync(string connectionId) { RemoveUser(connectionId); return default; }
+    ValueTask<User?> ICallRegistry.FindUserAsync(string connectionId) => new ValueTask<User?>(FindUser(connectionId));
+    ValueTask<List<User>> ICallRegistry.GetUserListSnapshotAsync() => new(GetUserListSnapshot());
+    ValueTask<bool> ICallRegistry.IsInCallAsync(string connectionId) => new(IsInCall(connectionId));
+    ValueTask<bool> ICallRegistry.AreInSameCallAsync(string connectionIdA, string connectionIdB) => new(AreInSameCall(connectionIdA, connectionIdB));
+    ValueTask ICallRegistry.AddOfferAsync(User caller, User callee) { AddOffer(caller, callee); return default; }
+    ValueTask<int> ICallRegistry.RemoveOfferAsync(string callerId, string calleeId) => new(RemoveOffer(callerId, calleeId));
+    ValueTask<int> ICallRegistry.RemoveOffersByCallerAsync(string callerId) => new(RemoveOffersByCaller(callerId));
+    ValueTask<bool> ICallRegistry.TryStartCallAsync(User userA, User userB) => new(TryStartCall(userA, userB));
+    ValueTask<List<User>> ICallRegistry.LeaveCallAsync(string connectionId) => new(LeaveCall(connectionId));
+    ValueTask<List<User>> ICallRegistry.SnapshotUsersAsync() => new(SnapshotUsers());
+    ValueTask<List<UserCall>> ICallRegistry.SnapshotCallsAsync() => new(SnapshotCalls());
+    ValueTask<List<CallOffer>> ICallRegistry.SnapshotOffersAsync() => new(SnapshotOffers());
 }

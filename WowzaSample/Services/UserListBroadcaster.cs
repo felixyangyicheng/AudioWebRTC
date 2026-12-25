@@ -25,11 +25,11 @@ public sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
     private const int CoalesceWindowMs = 100;
 
     private readonly IHubContext<WebRTCHub, IWebRTCHub> _hubContext;
-    private readonly CallRegistry _registry;
+    private readonly ICallRegistry _registry;
     private readonly Lock _gate = new();
     private Timer? _timer;
 
-    public UserListBroadcaster(IHubContext<WebRTCHub, IWebRTCHub> hubContext, CallRegistry registry)
+    public UserListBroadcaster(IHubContext<WebRTCHub, IWebRTCHub> hubContext, ICallRegistry registry)
     {
         _hubContext = hubContext;
         _registry = registry;
@@ -58,7 +58,7 @@ public sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
         // shutdown mid-send) are logged-and-swallowed, never rethrown.
         try
         {
-            await _hubContext.Clients.All.updateUserList(_registry.GetUserListSnapshot());
+            await _hubContext.Clients.All.updateUserList(await _registry.GetUserListSnapshotAsync());
         }
         catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
