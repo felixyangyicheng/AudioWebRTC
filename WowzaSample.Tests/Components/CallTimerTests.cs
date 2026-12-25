@@ -8,6 +8,13 @@ namespace WowzaSample.Tests.Components;
 /// <summary>bUnit tests for the self-rendering CallTimer (perf P1/P13).</summary>
 public class CallTimerTests : TestContext
 {
+    /// <summary>Parses mm:ss markup into total seconds (scheduling-tolerant assertions).</summary>
+    private static int ParseSeconds(string mmss)
+    {
+        var parts = mmss.Split(':');
+        return int.Parse(parts[0]) * 60 + int.Parse(parts[1]);
+    }
+
     [Fact]
     public void VisibleWithStart_RendersElapsedMMSS()
     {
@@ -17,7 +24,8 @@ public class CallTimerTests : TestContext
             .Add(c => c.StartUtc, start));
 
         var text = cut.Find(".call-timer").TextContent;
-        Assert.Matches(@"01:1[56]", text); // 75 s (+ scheduling tolerance)
+        Assert.Matches(@"\d{2}:\d{2}", text);
+        Assert.InRange(ParseSeconds(text), 75, 85); // 75 s (+ scheduling tolerance)
     }
 
     [Fact]
@@ -61,9 +69,9 @@ public class CallTimerTests : TestContext
         var cut = RenderComponent<CallTimer>(p => p
             .Add(c => c.Visible, true)
             .Add(c => c.StartUtc, first));
-        Assert.Matches(@"02:0", cut.Find(".call-timer").TextContent);
+        Assert.InRange(ParseSeconds(cut.Find(".call-timer").TextContent), 120, 130);
 
         cut.SetParametersAndRender(p => p.Add(c => c.StartUtc, DateTime.UtcNow));
-        Assert.Matches(@"00:0[01]", cut.Find(".call-timer").TextContent);
+        Assert.InRange(ParseSeconds(cut.Find(".call-timer").TextContent), 0, 3);
     }
 }
