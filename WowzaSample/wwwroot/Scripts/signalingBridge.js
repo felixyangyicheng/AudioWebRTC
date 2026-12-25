@@ -13,11 +13,25 @@ let dotNetRef = null;
 export async function start(hubUrl, ref, username) {
     dotNetRef = ref;
 
-    connection = new signalR.HubConnectionBuilder()
+    var builder = new signalR.HubConnectionBuilder()
         .withUrl(hubUrl)
         .withAutomaticReconnect()
-        .configureLogging(signalR.LogLevel.Warning)
-        .build();
+        .configureLogging(signalR.LogLevel.Warning);
+
+    // Perf P6: prefer the MessagePack hub protocol (smaller/faster frames than
+    // JSON — no string escaping of SDP blobs). Feature-detected: if the msgpack
+    // bundles or appConfig.useMessagePack = false, we transparently fall back
+    // to the default JSON protocol.
+    var allowMsgpack = !(window.appConfig && window.appConfig.useMessagePack === false);
+    if (allowMsgpack && typeof msgpack5 === "function" && signalR.MessagePackHubProtocol) {
+        try {
+            builder.withHubProtocol(new signalR.MessagePackHubProtocol());
+        } catch (e) {
+            console.warn("SignalR: MessagePack unavailable, using JSON protocol", e);
+        }
+    }
+
+    connection = builder.build();
 
     // ── Hub → .NET callbacks (ids must match [JSInvokable("...")] names) ──
     const on = (event, handler) => connection.on(event, (...args) =>

@@ -120,6 +120,12 @@ window.appConfig = {
 ### CORS
 Restricted to localhost origins in `Program.cs`. For production, add your domain(s) to `WithOrigins(...)`.
 
+### Wire protocol
+SignalR uses **MessagePack** frames when the browser bundles are present
+(smaller/faster than JSON — no string escaping of SDP payloads). Set
+`window.appConfig.useMessagePack = false` in `App.razor` to force the JSON
+protocol; the client falls back to JSON automatically if the bundles fail to load.
+
 ### SignalR scale-out
 Set `SignalR:Redis` in `appsettings.json` (e.g. `localhost:6379,abortConnect=false`) to enable
 the Redis backplane for multi-instance broadcast. `CallRegistry` domain state remains per-process.

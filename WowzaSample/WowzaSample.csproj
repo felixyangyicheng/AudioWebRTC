@@ -12,6 +12,8 @@
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="11.0.1" />
     <!-- Optional SignalR Redis backplane: enabled by the "SignalR:Redis" connection string config key. -->
     <PackageReference Include="Microsoft.AspNetCore.SignalR.StackExchangeRedis" Version="11.0.1" />
+    <!-- MessagePack hub protocol (perf P6); client feature-detects and falls back to JSON. -->
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>

@@ -9,6 +9,12 @@ internal static partial class AppConfiguration
         // per-process; move it to a distributed store before scaling out writes.
         var signalr = builder.Services.AddSignalR();
 
+        // MessagePack protocol support (perf P6): the browser bridge selects it
+        // via handshake; it feature-detects and falls back to JSON if the JS
+        // msgpack bundles are missing (window.appConfig.useMessagePack = false
+        // disables it client-side).
+        signalr.AddMessagePackProtocol();
+
         var redisBackplane = builder.Configuration["SignalR:Redis"];
         if (!string.IsNullOrWhiteSpace(redisBackplane))
         {
