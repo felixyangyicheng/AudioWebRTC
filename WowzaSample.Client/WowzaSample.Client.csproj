@@ -6,6 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <!-- Bootstrap project for future interactive-webassembly components (see README). -->
     <RootNamespace>WowzaSample.Client</RootNamespace>
+    <!-- Web App template convention: the client contributes static web
+         assets (framework files) but is not a standalone app. -->
+    <StaticWebAssetProjectMode>Default</StaticWebAssetProjectMode>
   </PropertyGroup>
 
   <ItemGroup>

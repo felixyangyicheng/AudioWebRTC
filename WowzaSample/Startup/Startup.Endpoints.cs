@@ -14,7 +14,9 @@ internal static partial class AppConfiguration
 
         app.MapRazorComponents<App>()
             .AddInteractiveServerRenderMode()
-            .AddInteractiveWebAssemblyRenderMode();
+            .AddInteractiveWebAssemblyRenderMode()
+            // Perf P16: Home + dialogs resolve from the WebAssembly client assembly.
+            .AddAdditionalAssemblies([typeof(WowzaSample.Client._Imports).Assembly]);
 
         return app;
     }

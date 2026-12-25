@@ -10,14 +10,12 @@
     <link href="Content/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
     <link href="Content/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet" />
     <link href="Content/Site.css" rel="stylesheet" />
-    @* Perf P9: prerender off app-wide — this app's first meaningful state
-       (mic + SignalR + user list) requires the circuit anyway; SSR of the
-       shell just doubles the initial render. Routes-level @rendermode would
-       otherwise override per-page @rendermode. *@
-    <HeadOutlet @rendermode="@(new InteractiveServerRenderMode(prerender: false))" />
+    <HeadOutlet />
 </head>
 <body>
-    <Routes @rendermode="@(new InteractiveServerRenderMode(prerender: false))" />
+    @* Perf P16: interactivity moved to the page level — Home is interactive
+       WebAssembly (see Client/Pages/Home.razor); the shell stays static SSR. *@
+    <Routes />
     <script src="_framework/blazor.web.js"></script>
     <script>
         // Server-rendered configuration for the WebRTC bridge

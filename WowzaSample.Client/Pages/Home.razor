@@ -1,4 +1,8 @@
 @page "/"
+@* Perf P16: interactive WebAssembly — the call state machine, both JS bridges
+   and the dialogs run in-browser; no SignalR circuit round-trip per action.
+   Prerendering is off: the shell is server-rendered by App.razor already. *@
+@rendermode @(new InteractiveWebAssemblyRenderMode(prerender: false))
 @using WowzaSample.Models
 @using WowzaSample.Services
 @implements IAsyncDisposable

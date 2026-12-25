@@ -1,5 +1,5 @@
 using Bunit;
-using WowzaSample.Components;
+using WowzaSample.Client.Components;
 
 using Xunit;
 

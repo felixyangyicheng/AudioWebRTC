@@ -2,75 +2,67 @@
 
 Peer-to-peer audio calling demo using **WebRTC** for media and **SignalR** for signaling, built with **ASP.NET Core Blazor**.
 
-Originally an MVC + jQuery app (ASP.NET Core 2.1), now migrated to **.NET 11 Blazor Interactive Server** with a pure C# UI and minimal JS bridges.
+Originally an MVC + jQuery app (ASP.NET Core 2.1), migrated to .NET 11 and now running its interactive UI as **Blazor WebAssembly** (Web App static shell + interactive-WASM page) with a pure C# UI and minimal ES-module JS bridges.
 
 ## Architecture
 
 Full code graph (project deps, type graph, signaling sequence, C#↔JS interop map): see [docs/CODEGRAPH.md](docs/CODEGRAPH.md).
 
 ```
-Browser                         Server
-┌──────────────────────┐       ┌──────────────────────────────┐
-│  Blazor Circuit      │◄──────►  Home.razor (C# UI)          │
-│  (/_blazor)          │       │  ┌──────────────────────────┐│
-│                      │       │  │ SignalingService         ││
-│  SignalR Hub Client  │◄──────►│ (browser-side JS bridge)   ││
-│  (/Hubs/WebRTCHub)   │       │  ├──────────────────────────┤│
-│                      │       │  │ WebRTCService            ││
-│  WebRTC (P2P) ────────────────│ (IJSRuntime → JS bridge)   ││
-│  webrtcInterop.js    │       │  ├──────────────────────────┤│
-│                      │       │  │ WebRTCHub (SignalR Hub)  ││
-│  signalingBridge.js  │       │  │ ToastService             ││
-└──────────────────────┘       │  └──────────────────────────┘│
-                               └──────────────────────────────┘
+Browser                                  Server
+┌─────────────────────────────────┐     ┌──────────────────────────────────┐
+│  WASM app (WowzaSample.Client)  │     │ Static shell: App / Routes /     │
+│  Home.razor + CallSession       │◄────│ MainLayout (SSR, MapStaticAssets)│
+│  SignalingService ─┐ in-process │     │                                  │
+│  WebRTCService ────┤ JS bridges │     │ WebRTCHub  (/Hubs/WebRTCHub)     │
+│  SignalR JS client ┼──────────────────│ CallRegistry: in-proc | Redis    │
+│  WebRTC (P2P media)│            │     │ IUserListBroadcaster (coalesced) │
+└────────────────────┴────────────┘     └──────────────────────────────────┘
 ```
 
+- **Interactive UI runs in WebAssembly** — Home, dialogs, CallTimer and the call state machine live in `WowzaSample.Client`; user actions and JS interop never cross a network boundary (perf P16). The server keeps only the static shell plus the hub.
 - **SignalR Hub** (`WebRTCHub.cs`) — unchanged signaling state machine (Join, CallUser, AnswerCall, HangUp, SendSignal)
 - **CallRegistry** (`Services/CallRegistry.cs`) — thread-safe singleton for users/calls/offers; compound ops (`TryStartCall`, `LeaveCall`) are atomic
-- **CallSession** (`Services/CallSession.cs`) — unit-testable call state machine behind `ISignaling`/`IMediaBridge`; Home.razor is a thin view
-- **Signaling** — lightweight JS bridge (`signalingBridge.js`) maintains the browser's SignalR connection; C# `SignalingService` invokes hub methods via JS interop
-- **WebRTC** — `WebRTCService.cs` (C#) wraps all browser WebRTC APIs through `webrtcInterop.js` (JS bridge)
-- **UI** — Blazor component `Home.razor` with native dialogs, toast notifications, connection status bar
+- **Distributed option** — set the `SignalR:Redis` config key and hub state moves to `RedisCallRegistry` (Lua-atomic compound ops, perf/scale P15)
+- **CallSession** (`Shared/Services/CallSession.cs`) — unit-testable call state machine behind `ISignaling`/`IMediaBridge`; Home.razor is a thin view
+- **Signaling** — lightweight JS bridge (`signalingBridge.js`, ES module loaded on demand) maintains the browser's SignalR connection; `SignalingService` (shared) drives it in-process under WASM
+- **WebRTC** — `WebRTCService` (shared) wraps all browser WebRTC APIs through `webrtcInterop.js` (ES module bridge)
+- **UI** — Blazor component `Home.razor` (client) with native dialogs, toast notifications, connection status bar
 
 ## Project Structure
 
 ```
 AudioWebRTC/
-├── WowzaSample.Shared/              # Shared models + hub interface
+├── WowzaSample.Shared/              # Shared by server + WASM client
 │   ├── Models/WebRTCModels.cs       # User, UserCall, CallOffer
-│   └── Hubs/IWebRTCHub.cs          # Strongly-typed hub interface
-├── WowzaSample/                     # Blazor Web App (InteractiveServer)
+│   ├── Hubs/IWebRTCHub.cs           # Strongly-typed hub interface
+│   ├── Services/
+│   │   ├── CallSession.cs           # Call state machine (unit tested)
+│   │   ├── Abstractions.cs          # ISignaling / IMediaBridge contracts
+│   │   ├── JsInteropGuard.cs        # BL0016-safe interop wrappers
+│   │   ├── WebRTCService.cs         # WebRTC API wrapper (ES-module bridge)
+│   │   └── SignalingService.cs      # SignalR client bridge (ES-module)
+│   └── Dialogs/ToastService.cs      # Scoped toast events (used by client UI)
+├── WowzaSample.Client/              # Interactive WebAssembly UI (perf P16)
+│   ├── Program.cs                   # WASM entry + per-circuit DI
+│   ├── Pages/Home.razor             # Main call UI (@rendermode interactive WASM)
+│   └── Components/
+│       ├── CallTimer.razor          # Self-ticking mm:ss timer (perf P1)
+│       └── Dialogs/                 # UserNamePrompt / IncomingCallDialog / ToastContainer
+├── WowzaSample/                     # Server: static shell + hub
 │   ├── Program.cs                   # 10-line wiring skeleton only
 │   ├── Startup/                     # Per-concern startup partials
 │   │   ├── Startup.Cors.cs          #   CORS policy
 │   │   ├── Startup.SignalR.cs       #   SignalR + optional Redis backplane
-│   │   ├── Startup.State.cs         #   CallRegistry / bridges / CallSession DI
+│   │   ├── Startup.State.cs         #   ICallRegistry (in-proc | Redis) + broadcaster
 │   │   ├── Startup.Blazor.cs        #   Razor Components + render modes
-│   │   ├── Startup.Pipeline.cs      #   Middleware order
-│   │   └── Startup.Endpoints.cs     #   Hub + component endpoints
-│   ├── Components/
-│   │   ├── App.razor                # HTML shell, JS includes, TURN config
-│   │   ├── Routes.razor
-│   │   ├── Layout/MainLayout.razor
-│   │   ├── Pages/Home.razor         # Main call UI (C#)
-│   │   └── Dialogs/
-│   │       ├── UserNamePrompt.razor  # Username entry modal
-│   │       ├── IncomingCallDialog.razor  # Accept/decline modal
-│   │       ├── ToastContainer.razor  # Toast notification overlay
-│   │       └── ToastService.cs
+│   │   ├── Startup.Pipeline.cs      #   Middleware order (MapStaticAssets)
+│   │   └── Startup.Endpoints.cs     #   Hub + component endpoints (+ client assembly)
+│   ├── Components/                  # App.razor / Routes.razor / Layout/MainLayout.razor (static SSR)
 │   ├── Hubs/WebRTCHub.cs            # SignalR signaling hub
-│   ├── Services/
-│   │   ├── CallSession.cs           # Call state machine (unit tested)
-│   │   ├── CallRegistry.cs          # Thread-safe hub state (singleton)
-│   │   ├── Abstractions.cs          # ISignaling / IMediaBridge
-│   │   ├── JsInteropGuard.cs        # BL0016-safe interop wrappers
-│   │   ├── WebRTCService.cs         # C# WebRTC API wrapper (ES-module)
-│   │   └── SignalingService.cs      # Browser-side SignalR bridge (ES-module)
-│   └── wwwroot/Scripts/
-│       ├── webrtcInterop.js         # ES module: getUserMedia, RTCPeerConnection
-│       └── signalingBridge.js       # ES module: SignalR hub client
-├── WowzaSample.Client/              # Blazor WASM bootstrap (future Auto mode)
-└── WowzaSample.Tests/               # xUnit + Moq (39 tests: hub state machine + call session)
+│   ├── Services/                    # CallRegistry / RedisCallRegistry / UserListBroadcaster
+│   └── wwwroot/Scripts/             # signalingBridge.js + webrtcInterop.js (ES modules)
+└── WowzaSample.Tests/               # xUnit + Moq + bUnit (66 tests)
 ```
 
 ## Quick Start
@@ -135,7 +127,7 @@ the Redis backplane for multi-instance broadcast. `CallRegistry` domain state re
 | Layer | Technology |
 |-------|-----------|
 | Framework | ASP.NET Core 11.0.1 (GA) |
-| UI | Blazor Interactive Server |
+| UI | Blazor Web App — static shell + interactive WebAssembly page (P16) |
 | Real-time | SignalR (signaling) + WebRTC (media) |
-| Testing | xUnit 2.9 + Moq 4.20 |
+| Testing | xUnit 2.9 + Moq 4.20 + bUnit 1.40 (66 tests) |
 | Browser APIs | getUserMedia, RTCPeerConnection, Web Audio API |

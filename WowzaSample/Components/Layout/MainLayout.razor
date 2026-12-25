@@ -24,7 +24,8 @@
     </footer>
 </div>
 
-<ToastContainer />
+@* ToastContainer lives inside Home (client-rendered boundary, P16) so its
+   scoped ToastService subscription runs in the browser, not statically here. *@
 
 @code {
     [Parameter]

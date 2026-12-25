@@ -7,10 +7,10 @@
 ```mermaid
 graph TD
     subgraph Solution["WowzaSample.sln"]
-        S["WowzaSample.Shared<br/>(classlib · net11.0)<br/>Models + IWebRTCHub"]
-        C["WowzaSample.Client<br/>(Blazor WASM · net11.0)<br/>Auto 模式引导"]
-        W["WowzaSample<br/>(SDK.Web · net11.0)<br/>Blazor Web App + SignalR Hub"]
-        T["WowzaSample.Tests<br/>(xUnit + Moq · 39 tests)"]
+        S["WowzaSample.Shared<br/>(classlib · net11.0)<br/>Models + IWebRTCHub +<br/>CallSession + 桥 + ToastService"]
+        C["WowzaSample.Client<br/>(Blazor WASM · net11.0)<br/>Home + Dialogs + CallTimer<br/>(interactive 页,P16)"]
+        W["WowzaSample<br/>(SDK.Web · net11.0)<br/>静态壳 SSR + SignalR Hub<br/>+ Registry/Broadcaster"]
+        T["WowzaSample.Tests<br/>(xUnit + Moq + bUnit · 66 tests)"]
     end
     W -->|ProjectReference| C
     W -->|ProjectReference| S
@@ -26,33 +26,31 @@ graph TD
 
 ```mermaid
 graph LR
-    subgraph Browser["浏览器"]
-        SR["SignalR JS Client<br/>lib/signalr.min.js (UMD global)"]
-        SB["signalingBridge.js<br/>ES 模块 (import 按需加载)"]
-        WI["webrtcInterop.js<br/>ES 模块 (import 按需加载)"]
-        RTC["RTCPeerConnection<br/>getUserMedia / Web Audio"]
-        BJ["blazor.web.js<br/>(circuit /_blazor)"]
-        SB --> SR
-        SB -->|invokeMethodAsync<br/>10 个 JSInvokable id| SIG
-        WI -->|DotNetObjectReference<br/>OnIceCandidate| WRTC
-        WI --> RTC
-    end
-    subgraph Server["ASP.NET Core (WowzaSample)"]
-        HOME["Home.razor<br/>薄视图：渲染 + 转发"]
+    subgraph Browser["浏览器 · WASM 沙箱 (P16)"]
+        HOME["Home.razor + Dialogs<br/>(interactive WebAssembly)"]
         CS["CallSession<br/>可测试呼叫状态机"]
         SIG["SignalingService : ISignaling"]
         WRTC["WebRTCService : IMediaBridge"]
-        HUB["WebRTCHub : Hub&lt;IWebRTCHub&gt;<br/>/Hubs/WebRTCHub"]
-        REG["CallRegistry (singleton)<br/>lock 保护 users/calls/offers"]
         TS["ToastService (scoped)"]
-        HOME -->|订阅 Changed /<br/>IncomingCallReceived| CS
-        CS --> SIG & WRTC & TS
-        SIG -->|IJSObjectReference| SB
-        WRTC -->|IJSObjectReference| WI
-        HUB <--> REG
+        SB["signalingBridge.js<br/>ES 模块 (on-demand)"]
+        WI["webrtcInterop.js<br/>ES 模块 (on-demand)"]
+        RTC["RTCPeerConnection<br/>getUserMedia / Web Audio"]
+        HOME -->|订阅事件| CS
+        CS -->|in-process| SIG & WRTC & TS
+        SIG -->|JS interop| SB
+        WRTC -->|JS interop| WI
+        WI --> RTC
     end
-    SR <-->|WebSocket / LongPolling<br/>+ 可选 Redis backplane| HUB
-    BJ <-->|SignalR circuit| HOME
+    subgraph Server["ASP.NET Core (WowzaSample)"]
+        SHELL["静态壳 SSR：App/Routes/MainLayout"]
+        HUB["WebRTCHub : Hub&lt;IWebRTCHub&gt;<br/>/Hubs/WebRTCHub"]
+        REG["ICallRegistry<br/>CallRegistry(锁) | RedisCallRegistry(Lua 原子,P15)"]
+        BC["UserListBroadcaster<br/>100ms 合并窗口"]
+        HUB --> REG
+        HUB --> BC --> REG
+    end
+    SB -->|WebSocket only · MessagePack| HUB
+    WI -.->|negotiate 已跳过| HUB
 ```
 
 要点：
@@ -207,11 +205,11 @@ sequenceDiagram
 ```
 Program.cs                    ← 10 行装配骨架（唯一入口）
 Startup/Startup.Cors.cs       ← AddAppCors       CORS 白名单
-Startup/Startup.SignalR.cs    ← AddAppSignalR    AddSignalR + 可选 Redis backplane
-Startup/Startup.State.cs      ← AddAppState      CallRegistry / Toast / 桥 / CallSession
+Startup/Startup.SignalR.cs    ← AddAppSignalR    AddSignalR + msgpack + 可选 Redis backplane + WS-only/keepalive
+Startup/Startup.State.cs      ← AddAppState      ICallRegistry（内存|Redis 二选一）+ Broadcaster
 Startup/Startup.Blazor.cs     ← AddAppBlazor     RazorComponents + Server/WASM 渲染模式
 Startup/Startup.Pipeline.cs   ← UseAppPipeline   StaticFiles → Cors → Antiforgery
-Startup/Startup.Endpoints.cs  ← MapAppEndpoints  /Hubs/WebRTCHub + Razor components
+Startup/Startup.Endpoints.cs  ← MapAppEndpoints  /Hubs/WebRTCHub + Razor components + Client 附加程序集
 ```
 
 ## 8. 资产清单（wwwroot，2026-12 清理后）
@@ -238,5 +236,11 @@ Startup/Startup.Endpoints.cs  ← MapAppEndpoints  /Hubs/WebRTCHub + Razor compo
 | P7 | WS-only + skipNegotiation | negotiate 只列 WebSockets；连接省一次往返；keepAlive 15s / clientTimeout 60s |
 | P8 | `webrtcInterop.js` | 显式 AEC/NS/AGC + Opus maxAudioBitrate 32 kbps |
 | P9 | `App.razor` | 关 SSR 预渲染（首屏 8.6→5.7 KB，少一轮渲染） |
+| P10 | `webrtcInterop.js` | 来电铃声复用单一 AudioContext，不再每次构造 |
+| P11 | `App.razor` + bridge | signalr/msgpack UMD 由 bridge 按需注入，首屏 JS −270 KB（raw） |
+| P12 | `webrtcInterop.js` | `appConfig.nonTrickle`：候选打包进 SDP，往返 1 次/端（默认 trickle） |
+| P13 | `bootstrap-icons` | 6 字形 woff2 子集（980 B）替换从未渲染的 icomoon；用户列表 `@key`；bUnit 组件测试 |
+| P15 | `RedisCallRegistry` | 复合操作 = 单条 Lua 原子脚本；`SignalR:Redis` 一键切换分布式状态 |
+| P16 | `WowzaSample.Client` | Home/Dialogs/CallTimer/CallSession 迁至 **interactive WebAssembly**：动作与 JS interop 不再过网络 |
 
-待做：P10 AudioContext 单例 · P11 signalr 延迟加载 · P12 非-trickle 候选 · P13 用户列表 `@key` · P15 分布式 CallRegistry · P16 Auto/WASM。
+至此 P1–P16 全部落地。运维提示：Redis 集成测试通过 `WEBRTC_REDIS_CONNECTION` 环境变量开启（共享行为套件对两种实现跑同一套契约测试）；P16 交互行为需在真实浏览器验证一次。
