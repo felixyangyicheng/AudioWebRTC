@@ -1,0 +1,70 @@
+@implements IDisposable
+
+@if (_startUtc is not null)
+{
+    <div class="call-timer">@_elapsed.ToString(@"mm\:ss")</div>
+}
+
+@code {
+    /// <summary>
+    /// Self-contained mm:ss call timer (perf P1): ticks re-render only this
+    /// component, never the whole Home page over the SignalR circuit.
+    /// </summary>
+    [Parameter] public bool Visible { get; set; }
+
+    [Parameter] public DateTime? StartUtc { get; set; }
+
+    private DateTime? _startUtc;
+    private TimeSpan _elapsed;
+    private CancellationTokenSource? _cts;
+
+    protected override void OnParametersSet()
+    {
+        if (!Visible || StartUtc is null)
+        {
+            StopLoop();
+            _startUtc = null;
+            return;
+        }
+
+        if (_startUtc != StartUtc)
+        {
+            _startUtc = StartUtc;
+            _elapsed = DateTime.UtcNow - StartUtc.Value;
+            StartLoop();
+        }
+    }
+
+    private void StartLoop()
+    {
+        StopLoop();
+        _cts = new CancellationTokenSource();
+        _ = RunAsync(_cts.Token);
+    }
+
+    private void StopLoop()
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
+    }
+
+    private async Task RunAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                _elapsed = DateTime.UtcNow - _startUtc!.Value;
+                StateHasChanged();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Loop stopped.
+        }
+    }
+
+    public void Dispose() => StopLoop();
+}

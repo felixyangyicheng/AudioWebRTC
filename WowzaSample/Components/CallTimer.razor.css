@@ -1,0 +1,8 @@
+/* Scoped styles for CallTimer.razor. */
+
+.call-timer {
+    font-size: 18px;
+    font-weight: bold;
+    margin: 6px 0;
+    text-align: center;
+}

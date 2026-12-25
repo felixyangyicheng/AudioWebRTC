@@ -30,9 +30,7 @@
             <div>Call Status: <strong>@Session.StatusText</strong></div>
             @if (Session.Phase == CallPhase.InCall)
             {
-                <div class="text-center" style="font-size:18px; font-weight:bold; margin:6px 0;">
-                    @Session.Duration.ToString(@"mm\:ss")
-                </div>
+                <CallTimer Visible="true" StartUtc="Session.CallStartUtc" />
             }
             @if (Session.Phase == CallPhase.InCall)
             {

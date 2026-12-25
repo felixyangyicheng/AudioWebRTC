@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using WowzaSample.Components.Dialogs;
@@ -29,8 +28,6 @@ public sealed class CallSession : IAsyncDisposable
 
     private User? _incomingCaller;
     private bool _wired;
-    private CancellationTokenSource? _timerCts;
-    private Stopwatch? _callStopwatch;
 
     public CallSession(IMediaBridge media, ISignaling signaling, ToastService toast)
     {
@@ -48,7 +45,10 @@ public sealed class CallSession : IAsyncDisposable
     public User? Partner { get; private set; }
     public bool Muted { get; private set; }
     public bool RtcConnected { get; private set; }
-    public TimeSpan Duration { get; private set; }
+    /// <summary>UTC instant the active call started (null when idle). The 1s
+    /// duration ticker lives in the CallTimer component so ticking never
+    /// re-renders the whole page over the circuit.</summary>
+    public DateTime? CallStartUtc { get; private set; }
     public string? MyConnectionId => _signaling.MyConnectionId;
 
     public string StatusText => Phase switch
@@ -135,7 +135,7 @@ public sealed class CallSession : IAsyncDisposable
 
         await _signaling.AnswerCallAsync(true, caller.ConnectionId);
         await StartPeerAndOfferAsync(caller.ConnectionId);
-        StartCallTimer();
+        CallStartUtc = DateTime.UtcNow;
     }
 
     public async Task DeclineIncomingAsync()
@@ -216,7 +216,7 @@ public sealed class CallSession : IAsyncDisposable
         Notify();
 
         await StartPeerAndOfferAsync(acceptingUser.ConnectionId);
-        StartCallTimer();
+        CallStartUtc = DateTime.UtcNow;
     }
 
     private async Task OnCallDeclinedAsync(User decliningUser, string reason)
@@ -307,7 +307,7 @@ public sealed class CallSession : IAsyncDisposable
         Partner = null;
         Muted = false;
         RtcConnected = false;
-        StopCallTimer();
+        CallStartUtc = null;
     }
 
     private void SetTransport(TransportState state, string message)
@@ -317,45 +317,10 @@ public sealed class CallSession : IAsyncDisposable
         Notify();
     }
 
-    private void StartCallTimer()
-    {
-        StopCallTimer();
-        _callStopwatch = Stopwatch.StartNew();
-        _timerCts = new CancellationTokenSource();
-        _ = RunTimerAsync(_timerCts.Token);
-    }
-
-    private void StopCallTimer()
-    {
-        _timerCts?.Cancel();
-        _timerCts?.Dispose();
-        _timerCts = null;
-        _callStopwatch = null;
-        Duration = TimeSpan.Zero;
-    }
-
-    private async Task RunTimerAsync(CancellationToken ct)
-    {
-        try
-        {
-            while (!ct.IsCancellationRequested && _callStopwatch is not null)
-            {
-                Duration = _callStopwatch.Elapsed;
-                Notify();
-                await Task.Delay(TimeSpan.FromSeconds(1), ct);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-            // Timer stopped.
-        }
-    }
-
     private void Notify() => Changed?.Invoke();
 
     public async ValueTask DisposeAsync()
     {
-        StopCallTimer();
         await _media.StopRingtoneAsync();
     }
 }

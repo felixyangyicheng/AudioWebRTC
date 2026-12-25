@@ -154,6 +154,7 @@ public class CallSessionTests
             await session.AcceptIncomingAsync();
 
             Assert.Equal(CallPhase.InCall, session.Phase);
+            Assert.NotNull(session.CallStartUtc);
             Assert.Contains($"AnswerCall:True:{PeerId}", signaling.Calls);
             Assert.Contains($"peer:{PeerId}", media.Calls);
             Assert.Contains($"signal:{media.OfferJson}:{PeerId}", signaling.Calls);
@@ -191,6 +192,7 @@ public class CallSessionTests
 
             Assert.Equal(CallPhase.InCall, session.Phase);
             Assert.Contains($"peer:{PeerId}", media.Calls);
+            Assert.NotNull(session.CallStartUtc);
             Assert.Contains($"signal:{media.OfferJson}:{PeerId}", signaling.Calls);
         }
     }
@@ -227,7 +229,7 @@ public class CallSessionTests
             Assert.Contains("hangup", signaling.Calls);
             Assert.Contains("closeAll", media.Calls);
             Assert.Equal(CallPhase.Idle, session.Phase);
-            Assert.Equal(TimeSpan.Zero, session.Duration);
+            Assert.Null(session.CallStartUtc);
         }
     }
 
