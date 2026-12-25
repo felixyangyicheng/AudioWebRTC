@@ -11,6 +11,10 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageReference Include="xunit" Version="2.9.3" />
+    <!-- Blazor component tests (P13); 1.x line is xunit-v2 compatible. -->
+    <PackageReference Include="bunit" Version="1.40.0" />
+    <!-- bunit 1.40 drags AngleSharp 1.2.0 (NU1902); pin patched release. -->
+    <PackageReference Include="AngleSharp" Version="1.11.4" />
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
