@@ -12,6 +12,10 @@ namespace WowzaSample.Services;
 /// Compound operations that must be atomic (busy-check + call creation,
 /// leave-call + call teardown) are exposed as single registry methods instead
 /// of read-then-write sequences at the call site.
+///
+/// Perf (P5): a per-connection index (_callIndex) makes busy-checks, call
+/// lookup and teardown O(1); only the offer list is scanned linearly (it is
+/// bounded by pending invitations and tiny in practice).
 /// </summary>
 public sealed class CallRegistry
 {
@@ -19,6 +23,7 @@ public sealed class CallRegistry
     private readonly Dictionary<string, User> _users = new();   // key: ConnectionId
     private readonly List<UserCall> _calls = [];
     private readonly List<CallOffer> _offers = [];
+    private readonly Dictionary<string, UserCall> _callIndex = new(); // key: member ConnectionId
 
     public void AddUser(User user)
     {
@@ -52,13 +57,10 @@ public sealed class CallRegistry
     {
         lock (_gate)
         {
-            var callMembers = new HashSet<string>(
-                _calls.SelectMany(c => c.Users).Select(u => u.ConnectionId));
-
             var list = new List<User>(_users.Count);
             foreach (var user in _users.Values)
             {
-                user.InCall = callMembers.Contains(user.ConnectionId);
+                user.InCall = _callIndex.ContainsKey(user.ConnectionId);
                 list.Add(user);
             }
             return list;
@@ -69,7 +71,7 @@ public sealed class CallRegistry
     {
         lock (_gate)
         {
-            return _calls.Any(c => c.Users.Any(u => u.ConnectionId == connectionId));
+            return _callIndex.ContainsKey(connectionId);
         }
     }
 
@@ -77,9 +79,9 @@ public sealed class CallRegistry
     {
         lock (_gate)
         {
-            return _calls.Any(c =>
-                c.Users.Any(u => u.ConnectionId == connectionIdA) &&
-                c.Users.Any(u => u.ConnectionId == connectionIdB));
+            return _callIndex.TryGetValue(connectionIdA, out var callA)
+                && _callIndex.TryGetValue(connectionIdB, out var callB)
+                && ReferenceEquals(callA, callB);
         }
     }
 
@@ -101,11 +103,11 @@ public sealed class CallRegistry
         }
     }
 
-    public void RemoveOffersByCaller(string callerId)
+    public int RemoveOffersByCaller(string callerId)
     {
         lock (_gate)
         {
-            _offers.RemoveAll(o => o.Caller.ConnectionId == callerId);
+            return _offers.RemoveAll(o => o.Caller.ConnectionId == callerId);
         }
     }
 
@@ -117,13 +119,15 @@ public sealed class CallRegistry
     {
         lock (_gate)
         {
-            var ids = new HashSet<string> { userA.ConnectionId, userB.ConnectionId };
-            if (_calls.Any(c => c.Users.Any(u => ids.Contains(u.ConnectionId))))
+            if (_callIndex.ContainsKey(userA.ConnectionId) || _callIndex.ContainsKey(userB.ConnectionId))
             {
                 return false;
             }
 
-            _calls.Add(new UserCall { Users = [userA, userB] });
+            var call = new UserCall { Users = [userA, userB] };
+            _calls.Add(call);
+            _callIndex[userA.ConnectionId] = call;
+            _callIndex[userB.ConnectionId] = call;
             return true;
         }
     }
@@ -137,18 +141,21 @@ public sealed class CallRegistry
     {
         lock (_gate)
         {
-            var call = _calls.FirstOrDefault(c =>
-                c.Users.Any(u => u.ConnectionId == connectionId));
-            if (call is null)
+            if (!_callIndex.TryGetValue(connectionId, out var call))
             {
                 return [];
             }
 
+            _callIndex.Remove(connectionId);
             call.Users.RemoveAll(u => u.ConnectionId == connectionId);
             var peers = call.Users.ToList();
             if (call.Users.Count < 2)
             {
                 _calls.Remove(call);
+                foreach (var peer in peers)
+                {
+                    _callIndex.Remove(peer.ConnectionId);
+                }
             }
             return peers;
         }
