@@ -10,6 +10,8 @@
     <ProjectReference Include="..\WowzaSample.Client\WowzaSample.Client.csproj" />
     <ProjectReference Include="..\WowzaSample.Shared\WowzaSample.Shared.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Components.WebAssembly.Server" Version="11.0.1" />
+    <!-- Optional SignalR Redis backplane: enabled by the "SignalR:Redis" connection string config key. -->
+    <PackageReference Include="Microsoft.AspNetCore.SignalR.StackExchangeRedis" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>

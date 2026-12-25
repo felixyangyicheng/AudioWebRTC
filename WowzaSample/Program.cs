@@ -23,7 +23,16 @@ builder.Services.AddCors(o => o.AddPolicy("CorsPolicy", b =>
      .AllowCredentials();
 }));
 
-builder.Services.AddSignalR();
+// SignalR: optionally attach a Redis backplane (config key "SignalR:Redis")
+// so broadcast fan-out (updateUserList / incomingCall / ...) works across
+// multiple app instances. Note: hub domain state (CallRegistry) is still
+// per-process; move it to a distributed store before scaling out writes.
+var signalr = builder.Services.AddSignalR();
+var redisBackplane = builder.Configuration["SignalR:Redis"];
+if (!string.IsNullOrWhiteSpace(redisBackplane))
+{
+    signalr.AddStackExchangeRedis(redisBackplane);
+}
 
 // Blazor Web App with interactive server + WebAssembly components
 builder.Services.AddRazorComponents()
