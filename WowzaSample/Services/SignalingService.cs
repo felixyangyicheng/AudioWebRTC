@@ -1,5 +1,6 @@
 using Microsoft.JSInterop;
 using WowzaSample.Models;
+using System;
 
 namespace WowzaSample.Services;
 
@@ -43,10 +44,11 @@ public class SignalingService : IAsyncDisposable
         MyUsername = username;
         _dotNetRef = DotNetObjectReference.Create(this);
 
-        var connectionId = await _js.InvokeAsync<string>(
+        var connectionId = await _js.InvokeSafeAsync<string>(
             "signalingBridge.start", hubUrl, _dotNetRef, username);
 
-        MyConnectionId = connectionId;
+        MyConnectionId = connectionId
+            ?? throw new InvalidOperationException("JS runtime disconnected while starting signaling.");
         _started = true;
     }
 
@@ -54,30 +56,30 @@ public class SignalingService : IAsyncDisposable
 
     public async Task CallUserAsync(string targetConnectionId)
     {
-        await _js.InvokeVoidAsync("signalingBridge.invoke", "CallUser",
+        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "CallUser",
             new User { ConnectionId = targetConnectionId });
     }
 
     public async Task AnswerCallAsync(bool accept, User caller)
     {
-        await _js.InvokeVoidAsync("signalingBridge.invoke", "AnswerCall", accept, caller);
+        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "AnswerCall", accept, caller);
     }
 
     public async Task HangUpAsync()
     {
-        await _js.InvokeVoidAsync("signalingBridge.invoke", "HangUp");
+        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "HangUp");
     }
 
     /// <summary>Re-join the hub after a reconnection to restore user state.</summary>
     public async Task RejoinAsync()
     {
         if (MyUsername != null)
-            await _js.InvokeVoidAsync("signalingBridge.invoke", "Join", MyUsername);
+            await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "Join", MyUsername);
     }
 
     public async Task SendSignalAsync(string signal, string targetConnectionId)
     {
-        await _js.InvokeVoidAsync("signalingBridge.invoke", "SendSignal", signal, targetConnectionId);
+        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "SendSignal", signal, targetConnectionId);
     }
 
     // ── JS → .NET Callbacks (invoked by signalingBridge.js) ──
@@ -151,7 +153,7 @@ public class SignalingService : IAsyncDisposable
     {
         if (_started)
         {
-            await _js.InvokeVoidAsync("signalingBridge.stop");
+            await _js.InvokeVoidSafeAsync("signalingBridge.stop");
             _started = false;
         }
         _dotNetRef?.Dispose();

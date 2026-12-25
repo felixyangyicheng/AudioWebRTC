@@ -3,6 +3,7 @@
 @using System.Text.Json
 @using WowzaSample.Models
 @using WowzaSample.Components.Dialogs
+@using WowzaSample.Services
 @implements IAsyncDisposable
 @inject IJSRuntime JS
 @inject NavigationManager Nav
@@ -332,8 +333,8 @@
 
         // Play ringtone and flash title
         _ = _webRtc!.PlayRingtoneAsync();
-        _ = JS.InvokeVoidAsync("eval", "document.title = '📞 Incoming Call — ' + '" + caller.Username + "'");
-        
+        _ = JS.InvokeVoidSafeAsync("webrtcBridge.setTitle", $"📞 Incoming Call — {caller.Username}");
+
         return Task.CompletedTask;
     }
 
@@ -345,7 +346,7 @@
 
         // Stop ringtone
         await _webRtc!.StopRingtoneAsync();
-        await JS.InvokeVoidAsync("eval", "document.title = 'WebRTC Audio Caller'");
+        await JS.InvokeVoidSafeAsync("webrtcBridge.setTitle", "WebRTC Audio Caller");
 
         if (caller == null) return;
 
@@ -391,7 +392,7 @@
         await InvokeAsync(StateHasChanged);
         ToastService.ShowWarning(reason);
         await _webRtc!.StopRingtoneAsync();
-        await JS.InvokeVoidAsync("eval", "document.title = 'WebRTC Audio Caller'");
+        await JS.InvokeVoidSafeAsync("webrtcBridge.setTitle", "WebRTC Audio Caller");
     }
 
     private async Task HangUp()
@@ -407,8 +408,7 @@
         _rtcConnected = false;
         _isMuted = false;
         StopCallTimer();
-        await JS.InvokeVoidAsync("eval", "document.title = 'WebRTC Audio Caller'");
-        StateHasChanged();
+        await JS.InvokeVoidSafeAsync("webrtcBridge.setTitle", "WebRTC Audio Caller");
     }
 
     private async Task OnCallEnded(User signalingUser, string reason)
@@ -429,7 +429,6 @@
     private async Task ToggleMute()
     {
         _isMuted = await _webRtc!.ToggleMuteAsync();
-        StateHasChanged();
     }
 
     private void StartCallTimer()

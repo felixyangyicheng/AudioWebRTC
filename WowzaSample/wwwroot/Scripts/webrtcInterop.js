@@ -26,6 +26,11 @@ window.webrtcBridge = {
         this._dotNetRef = dotNetRef;
     },
 
+    /** Set document title safely (value passed as a parameter, never eval'd) */
+    setTitle: function (title) {
+        document.title = title;
+    },
+
     // ── Media ──
 
     /** Get user audio media */
