@@ -83,56 +83,56 @@ public class SignalingService : IAsyncDisposable
 
     // ── JS → .NET Callbacks (invoked by signalingBridge.js) ──
 
-    [JSInvokable]
+    [JSInvokable("OnUserListUpdated")]
     public async Task OnUserListUpdatedFromJS(List<User> users)
     {
         if (OnUserListUpdated != null)
             await OnUserListUpdated.Invoke(users);
     }
 
-    [JSInvokable]
+    [JSInvokable("OnIncomingCall")]
     public async Task OnIncomingCallFromJS(User caller)
     {
         if (OnIncomingCall != null)
             await OnIncomingCall.Invoke(caller);
     }
 
-    [JSInvokable]
+    [JSInvokable("OnCallAccepted")]
     public async Task OnCallAcceptedFromJS(User user)
     {
         if (OnCallAccepted != null)
             await OnCallAccepted.Invoke(user);
     }
 
-    [JSInvokable]
+    [JSInvokable("OnCallDeclined")]
     public async Task OnCallDeclinedFromJS(User user, string reason)
     {
         if (OnCallDeclined != null)
             await OnCallDeclined.Invoke(user, reason);
     }
 
-    [JSInvokable]
+    [JSInvokable("OnCallEnded")]
     public async Task OnCallEndedFromJS(User user, string reason)
     {
         if (OnCallEnded != null)
             await OnCallEnded.Invoke(user, reason);
     }
 
-    [JSInvokable]
+    [JSInvokable("OnSignalReceived")]
     public async Task OnSignalReceivedFromJS(User user, string signal)
     {
         if (OnSignalReceived != null)
             await OnSignalReceived.Invoke(user, signal);
     }
 
-    [JSInvokable]
+    [JSInvokable("OnReconnecting")]
     public async Task OnReconnectingFromJS(string error)
     {
         if (OnReconnecting != null)
             await OnReconnecting.Invoke(error);
     }
 
-    [JSInvokable]
+    [JSInvokable("OnReconnected")]
     public async Task OnReconnectedFromJS(string connectionId)
     {
         MyConnectionId = connectionId;
@@ -140,7 +140,7 @@ public class SignalingService : IAsyncDisposable
             await OnReconnected.Invoke(connectionId);
     }
 
-    [JSInvokable]
+    [JSInvokable("OnDisconnected")]
     public async Task OnDisconnectedFromJS(string error)
     {
         _started = false;

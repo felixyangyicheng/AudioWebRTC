@@ -125,7 +125,7 @@ public class WebRTCService : IAsyncDisposable
     // ── Callbacks from JavaScript ──
 
     /// <summary>Called by JS when an ICE candidate is gathered or gathering completes (null).</summary>
-    [JSInvokable]
+    [JSInvokable("OnIceCandidate")]
     public async Task OnIceCandidateFromJS(string partnerId, string? candidateJson)
     {
         if (OnIceCandidate != null)
