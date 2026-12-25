@@ -130,7 +130,7 @@ public class WebRTCHubTests
         b.AddUser("Bob", TargetId);
         var hub = b.Build();
 
-        await hub.CallUser(new User { ConnectionId = TargetId });
+        await hub.CallUser(TargetId);
 
         // Offer created
         var offer = Assert.Single(b.Registry.SnapshotOffers());
@@ -155,8 +155,7 @@ public class WebRTCHubTests
         // Bob is NOT in the user list
         var hub = b.Build();
 
-        var targetArg = new User { ConnectionId = "nonexistent" };
-        await hub.CallUser(targetArg);
+        await hub.CallUser("nonexistent");
 
         Assert.Empty(b.Registry.SnapshotOffers());
         b.CallerProxy.Verify(
@@ -175,7 +174,7 @@ public class WebRTCHubTests
         b.AddCall(TargetId, "someone-else");
         var hub = b.Build();
 
-        await hub.CallUser(new User { ConnectionId = TargetId });
+        await hub.CallUser(TargetId);
 
         Assert.Empty(b.Registry.SnapshotOffers());
         b.CallerProxy.Verify(
@@ -194,7 +193,7 @@ public class WebRTCHubTests
         b.AddUser("Bob", TargetId);
         var hub = b.Build();
 
-        await hub.CallUser(new User { ConnectionId = TargetId });
+        await hub.CallUser(TargetId);
 
         // No offer should be created since the caller is unknown
         Assert.Empty(b.Registry.SnapshotOffers());
@@ -215,7 +214,7 @@ public class WebRTCHubTests
         var hub = b.Build();
 
         // Bob (answerer) accepts Alice's call
-        await hub.AnswerCall(true, new User { ConnectionId = CallerId });
+        await hub.AnswerCall(true, CallerId);
 
         // UserCall created
         var call = Assert.Single(b.Registry.SnapshotCalls());
@@ -244,7 +243,7 @@ public class WebRTCHubTests
         b.AddOffer(CallerId, TargetId);
         var hub = b.Build();
 
-        await hub.AnswerCall(false, new User { ConnectionId = CallerId });
+        await hub.AnswerCall(false, CallerId);
 
         Assert.Empty(b.Registry.SnapshotCalls());
 
@@ -265,7 +264,7 @@ public class WebRTCHubTests
         b.AddOffer(CallerId, TargetId);
         var hub = b.Build();
 
-        await hub.AnswerCall(true, new User { ConnectionId = CallerId });
+        await hub.AnswerCall(true, CallerId);
 
         Assert.Empty(b.Registry.SnapshotCalls());
         b.CallerProxy.Verify(
@@ -284,7 +283,7 @@ public class WebRTCHubTests
         // No offer created
         var hub = b.Build();
 
-        await hub.AnswerCall(true, new User { ConnectionId = CallerId });
+        await hub.AnswerCall(true, CallerId);
 
         Assert.Empty(b.Registry.SnapshotCalls());
         b.CallerProxy.Verify(
@@ -307,7 +306,7 @@ public class WebRTCHubTests
         b.AddCall(CallerId, "conn-charlie");
         var hub = b.Build();
 
-        await hub.AnswerCall(true, new User { ConnectionId = CallerId });
+        await hub.AnswerCall(true, CallerId);
 
         // The new call should NOT be created
         Assert.Single(b.Registry.SnapshotCalls()); // Only the pre-existing Charlie call
@@ -328,7 +327,7 @@ public class WebRTCHubTests
         b.AddOffer(CallerId, TargetId);
         var hub = b.Build();
 
-        await hub.AnswerCall(true, new User { ConnectionId = TargetId });
+        await hub.AnswerCall(true, TargetId);
 
         Assert.Empty(b.Registry.SnapshotCalls());
         // Hub sends callEnded because the other party has left

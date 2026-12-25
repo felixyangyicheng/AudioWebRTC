@@ -356,7 +356,7 @@
             StatusText = "In Call";
             StateHasChanged();
 
-            await _signaling!.AnswerCallAsync(true, caller);
+            await _signaling!.AnswerCallAsync(true, caller.ConnectionId);
 
             await _webRtc!.CreatePeerConnectionAsync(caller.ConnectionId);
             var offer = await _webRtc.CreateOfferAsync(caller.ConnectionId);
@@ -366,7 +366,7 @@
         }
         else
         {
-            await _signaling!.AnswerCallAsync(false, caller);
+            await _signaling!.AnswerCallAsync(false, caller.ConnectionId);
         }
     }
 

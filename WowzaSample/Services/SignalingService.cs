@@ -56,13 +56,12 @@ public class SignalingService : IAsyncDisposable
 
     public async Task CallUserAsync(string targetConnectionId)
     {
-        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "CallUser",
-            new User { ConnectionId = targetConnectionId });
+        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "CallUser", targetConnectionId);
     }
 
-    public async Task AnswerCallAsync(bool accept, User caller)
+    public async Task AnswerCallAsync(bool accept, string callerConnectionId)
     {
-        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "AnswerCall", accept, caller);
+        await _js.InvokeVoidSafeAsync("signalingBridge.invoke", "AnswerCall", accept, callerConnectionId);
     }
 
     public async Task HangUpAsync()

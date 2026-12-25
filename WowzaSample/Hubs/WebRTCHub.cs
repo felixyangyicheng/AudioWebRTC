@@ -45,40 +45,40 @@ namespace WowzaSample.Hubs
             await base.OnDisconnectedAsync(exception);
         }
 
-        public async Task CallUser(User targetConnectionId)
+        public async Task CallUser(string targetConnectionId)
         {
             var callingUser = _registry.FindUser(Context.ConnectionId);
-            var targetUser = _registry.FindUser(targetConnectionId.ConnectionId);
+            var targetUser = _registry.FindUser(targetConnectionId);
 
             // Make sure the person we are trying to call is still here
             if (targetUser == null)
             {
                 // If not, let the caller know
-                await Clients.Caller.callDeclined(targetConnectionId, "The user you called has left.");
+                await Clients.Caller.callDeclined(new User { ConnectionId = targetConnectionId }, "The user you called has left.");
                 return;
             }
 
             // And that they aren't already in a call
             if (_registry.IsInCall(targetUser.ConnectionId))
             {
-                await Clients.Caller.callDeclined(targetConnectionId, string.Format("{0} is already in a call.", targetUser.Username));
+                await Clients.Caller.callDeclined(targetUser, string.Format("{0} is already in a call.", targetUser.Username));
                 return;
             }
 
             // They are here, so tell them someone wants to talk
             if (callingUser != null)
             {
-                await Clients.Client(targetConnectionId.ConnectionId).incomingCall(callingUser);
+                await Clients.Client(targetConnectionId).incomingCall(callingUser);
 
                 // Create an offer
                 _registry.AddOffer(callingUser, targetUser);
             }
         }
 
-        public async Task AnswerCall(bool acceptCall, User targetConnectionId)
+        public async Task AnswerCall(bool acceptCall, string targetConnectionId)
         {
             var callingUser = _registry.FindUser(Context.ConnectionId);   // the answerer
-            var targetUser = _registry.FindUser(targetConnectionId.ConnectionId); // the original caller
+            var targetUser = _registry.FindUser(targetConnectionId); // the original caller
 
             // This can only happen if the server-side came down and clients were cleared, while the user
             // still held their browser session.
@@ -90,14 +90,14 @@ namespace WowzaSample.Hubs
             // Make sure the original caller has not left the page yet
             if (targetUser == null)
             {
-                await Clients.Caller.callEnded(targetConnectionId, "The other user in your call has left.");
+                await Clients.Caller.callEnded(new User { ConnectionId = targetConnectionId }, "The other user in your call has left.");
                 return;
             }
 
             // Send a decline message if the callee said no
             if (acceptCall == false)
             {
-                await Clients.Client(targetConnectionId.ConnectionId).callDeclined(callingUser, string.Format("{0} did not accept your call.", callingUser.Username));
+                await Clients.Client(targetConnectionId).callDeclined(callingUser, string.Format("{0} did not accept your call.", callingUser.Username));
                 return;
             }
 
@@ -105,7 +105,7 @@ namespace WowzaSample.Hubs
             var offerCount = _registry.RemoveOffer(targetUser.ConnectionId, callingUser.ConnectionId);
             if (offerCount < 1)
             {
-                await Clients.Caller.callEnded(targetConnectionId, string.Format("{0} has already hung up.", targetUser.Username));
+                await Clients.Caller.callEnded(targetUser, string.Format("{0} has already hung up.", targetUser.Username));
                 return;
             }
 
@@ -113,7 +113,7 @@ namespace WowzaSample.Hubs
             // (the original caller having accepted someone else's call is the common case).
             if (!_registry.TryStartCall(callingUser, targetUser))
             {
-                await Clients.Caller.callDeclined(targetConnectionId, string.Format("{0} chose to accept someone elses call instead of yours :(", targetUser.Username));
+                await Clients.Caller.callDeclined(targetUser, string.Format("{0} chose to accept someone elses call instead of yours :(", targetUser.Username));
                 return;
             }
 
@@ -121,7 +121,7 @@ namespace WowzaSample.Hubs
             _registry.RemoveOffersByCaller(targetUser.ConnectionId);
 
             // Tell the original caller that the call was accepted
-            await Clients.Client(targetConnectionId.ConnectionId).callAccepted(callingUser);
+            await Clients.Client(targetConnectionId).callAccepted(callingUser);
 
             // Update the user list, since these two are now in a call
             await SendUserListUpdate();
