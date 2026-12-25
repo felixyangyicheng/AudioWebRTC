@@ -10,6 +10,7 @@ const state = {
     localStream: null,
     dotNetRef: null,
     ringtoneStop: null,
+    audioCtx: null,
 };
 
 // Peer connection config — TURN from server-rendered appConfig, STUN defaults.
@@ -88,18 +89,42 @@ export function isMuted() {
     return false;
 }
 
-/** Play a simple ringtone using Web Audio API */
+// ── Ringtone (Web Audio) ──
+//
+// Perf P10: the AudioContext is created once and kept alive for the whole
+// circuit. Every incoming call previously constructed a new context (several
+// ms of setup, an OS audio-device handoff and a context leak risk in some
+// browsers). An idle suspended context costs nothing, so we never close it;
+// stopRingtone only silences the oscillator.
+let osc = null;
+
 export function playRingtone() {
     try {
-        const ctx = new (window.AudioContext || window.webkitAudioContext)();
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.type = "sine";
-        gain.gain.value = 0.15;
+        const Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return;
+
+        if (!state.audioCtx) {
+            state.audioCtx = new Ctor();
+            osc = state.audioCtx.createOscillator();
+            const gain = state.audioCtx.createGain();
+            gain.gain.value = 0.15;
+            osc.type = "sine";
+            osc.connect(gain);
+            gain.connect(state.audioCtx.destination);
+            osc.start();
+        }
+
+        // Browsers park contexts until a user gesture; StartAsync's
+        // getUserMedia prompt has already unlocked audio by call time.
+        if (state.audioCtx.state === "suspended") {
+            state.audioCtx.resume();
+        }
+
         let playing = true;
-        state.ringtoneStop = () => { playing = false; osc.stop(); ctx.close(); };
+        state.ringtoneStop = () => {
+            playing = false;
+            osc.frequency.value = 440;
+        };
 
         const beep = (freq, nextFreq) => {
             if (!playing) return;
@@ -109,7 +134,6 @@ export function playRingtone() {
                 beep(nextFreq, freq);
             }, 500);
         };
-        osc.start();
         beep(440, 550);
     } catch (e) { /* No audio context available */ }
 }
