@@ -25,6 +25,33 @@ function peerConfig() {
     return { iceServers: servers };
 }
 
+// Perf P12: with window.appConfig.nonTrickle = true, ICE candidates are NOT
+// relayed one-by-one over the hub; instead createOffer/createAnswer wait
+// (bounded) for gathering to finish, so the full candidate set rides inside
+// the SDP — one hub round-trip per side instead of one per candidate.
+// Trade-off: connection setup is delayed by the gathering time (usually
+// 100–800 ms on good networks; the wait is capped below).
+const NON_TRICKLE_GATHER_TIMEOUT_MS = 1500;
+const gatherWaiters = {};
+
+function isNonTrickle() {
+    return !!(window.appConfig && window.appConfig.nonTrickle === true);
+}
+
+function waitForIceGathering(pc, partnerId) {
+    if (!isNonTrickle() || pc.iceGatheringState === "complete") {
+        return Promise.resolve();
+    }
+    return new Promise((resolve) => {
+        gatherWaiters[partnerId] = resolve;
+        setTimeout(() => {
+            const waiter = gatherWaiters[partnerId];
+            delete gatherWaiters[partnerId];
+            if (waiter) waiter();
+        }, NON_TRICKLE_GATHER_TIMEOUT_MS);
+    });
+}
+
 // ── Initialization ──
 
 /** Store the .NET object reference for callbacks */
@@ -180,10 +207,15 @@ export function createPeerConnection(partnerId) {
     // ICE candidate → notify .NET
     pc.onicecandidate = (evt) => {
         if (evt.candidate) {
-            console.log("WebRTC: New ICE candidate");
-            state.dotNetRef.invokeMethodAsync("OnIceCandidate", partnerId, JSON.stringify(evt.candidate));
+            if (!isNonTrickle()) {
+                console.log("WebRTC: New ICE candidate");
+                state.dotNetRef.invokeMethodAsync("OnIceCandidate", partnerId, JSON.stringify(evt.candidate));
+            }
         } else {
             console.log("WebRTC: ICE gathering complete");
+            const waiter = gatherWaiters[partnerId];
+            delete gatherWaiters[partnerId];
+            if (waiter) waiter();
             state.dotNetRef.invokeMethodAsync("OnIceCandidate", partnerId, null);
         }
     };
@@ -206,6 +238,7 @@ export async function createOffer(partnerId) {
     const pc = requireConnection(partnerId);
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
+    await waitForIceGathering(pc, partnerId); // P12: bundle candidates in the SDP
     console.log("WebRTC: Offer created");
     return JSON.stringify(pc.localDescription);
 }
@@ -215,6 +248,7 @@ export async function createAnswer(partnerId) {
     const pc = requireConnection(partnerId);
     const answer = await pc.createAnswer();
     await pc.setLocalDescription(answer);
+    await waitForIceGathering(pc, partnerId); // P12: bundle candidates in the SDP
     console.log("WebRTC: Answer created");
     return JSON.stringify(pc.localDescription);
 }

@@ -23,7 +23,12 @@
                 urls: "turn:numb.viagenie.ca:3478?transport=udp",
                 username: "shahzad@fms-tech.com",
                 credential: "P@ssw0rdfms"
-            }
+            },
+            // Set true to bundle ICE candidates inside the SDP (fewer hub
+            // round-trips, slightly slower setup). See webrtcInterop.js.
+            nonTrickle: false,
+            // Set false to force the JSON hub protocol. See signalingBridge.js.
+            useMessagePack: true
         };
     </script>
     @* Perf P11: SignalR + MessagePack UMD bundles are loaded on demand by
