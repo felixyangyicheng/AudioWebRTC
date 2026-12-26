@@ -280,4 +280,16 @@ Startup/Startup.Endpoints.cs  ← MapAppEndpoints  /Hubs/WebRTCHub + Razor compo
 | T7 | `HomeTests`（bUnit） | client Home 流程回归（prompt→connect→列表渲染→aria-label 拨号→来电对话框） |
 | T8 | CI + dotnet format | `--verify-no-changes` 风格闸门 |
 
+## 12. 产品扩展（Mesh / Chat / CDR / Wowza / AOT，2026-12-26）
+
+| # | 位置 | 内容 |
+|---|---|---|
+| M1/M2 | hub + registry + session + 桥 | **mesh 会议**：拨打占线用户 = 加入其通话（`JoinCall` Lua/内存原子合并）；`callJoined`/`callStarted` 事件；session 多 `Partners`，每伙伴独立 pc + `<audio data-partner>` 分轨；部分挂断只拆单腿（<2 人时才整线拆除） |
+| 协商 | `webrtcInterop.js` | **确定性单向 perfect negotiation**：impolite 方（主叫/加入者）创建含 chat DataChannel 的初始 offer（audio+application 一条 SDP），polite 方只应答绝不 re-offer——消除 glare 与 m-line 乱序；session 提前记录每对端角色，早期信号无法翻转 |
+| C1 | 桥 + session + Home | **DataChannel 文本聊天**（P2P，不经 hub）：connecting 期间发送自动排队，onopen 冲刷；聊天面板 + 400 字限制 |
+| CDR | `CdrService`(SQLite) + hub | 通话被销毁时恰写一条记录（`LeaveCallAsync` 返回 `LeaveOutcome{Peers,StartedUtc,CallDestroyed}`，Redis 版透传 started 戳）；reason=hangup/disconnect；`Sqlite:Path` 配置；大厅 **Recent Calls** 面板（E2E 走真库验证） |
+| W1 | 桥 + App.razor + CSP | **Wowza WHIP ingest**：`whipPublish()` POST SDP（sendonly），URL 配置 `Wowza:IngestUrl` → `window.appConfig.wowzaIngest`；CSP `connect-src` 自动加入 ingest origin；通话内 Publish/Stop 按钮，未配置优雅报错 |
+| A1 | `WowzaSample.Client.csproj` | `RunAOTCompilation`（Release publish 生效）：WASM 产物 AOT，需 wasm-tools（CI 已装） |
+| 测试 | E2E | 三人 mesh 加入 + 部分挂断 + P2P 聊天 + CDR 重载展示 + WHIP 未配置路径全部浏览器级验证；单元 109 |
+
 SDP 协商现遵循 **perfect negotiation**：bridge 在 `onnegotiationneeded` 里生成 offer/answer 经 `OnLocalDescription` 交 .NET 走 hub 中继；碰撞时仅 polite 端（应答者）回滚。信令帧格式：SDP = `{type,sdp}` 本体，ICE = `{candidate:…|null}`。

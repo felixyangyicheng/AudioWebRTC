@@ -1,6 +1,6 @@
 # WebRTC Audio Caller — Blazor Edition
 
-Peer-to-peer audio calling demo using **WebRTC** for media and **SignalR** for signaling, built with **ASP.NET Core Blazor**.
+Peer-to-peer audio calling demo using **WebRTC** for media and **SignalR** for signaling, built with **ASP.NET Core Blazor**. Includes mesh conferences, P2P text chat (DataChannels), SQLite call-history (CDR), optional Wowza WHIP publishing and optional Redis for distributed hub state.
 
 Originally an MVC + jQuery app (ASP.NET Core 2.1), migrated to .NET 11 and now running its interactive UI as **Blazor WebAssembly** (Web App static shell + interactive-WASM page) with a pure C# UI and minimal ES-module JS bridges.
 
@@ -22,6 +22,11 @@ Browser                                  Server
 
 - **Interactive UI runs in WebAssembly** — Home, dialogs, CallTimer and the call state machine live in `WowzaSample.Client`; user actions and JS interop never cross a network boundary (perf P16). The server keeps only the static shell plus the hub.
 - **SignalR Hub** (`WebRTCHub.cs`) — unchanged signaling state machine (Join, CallUser, AnswerCall, HangUp, SendSignal)
+- **Mesh calls** — dialing an in-call user joins their conference; every member keeps one WebRTC leg per partner (`callJoined`/`callStarted`); partial hangup drops one leg only
+- **Perfect negotiation** — single-initiator SDP (caller/joiner offers audio+chat in one SDP; answerers only answer): no glare, no m-line reorder races
+- **Text chat** — DataChannel "chat" per leg, P2P, queued while connecting, never touches the hub
+- **CDR** — every destroyed call recorded to SQLite (`Sqlite:Path`): participants, start/end, duration, reason; lobby "Recent Calls" panel
+- **Wowza (W1)** — optional WHIP ingest publish of the mic (`Wowza:IngestUrl`), CSP-pinned
 - **CallRegistry** (`Services/CallRegistry.cs`) — thread-safe singleton for users/calls/offers; compound ops (`TryStartCall`, `LeaveCall`) are atomic
 - **Distributed option** — set the `SignalR:Redis` config key and hub state moves to `RedisCallRegistry` (Lua-atomic compound ops, perf/scale P15)
 - **CallSession** (`Shared/Services/CallSession.cs`) — unit-testable call state machine behind `ISignaling`/`IMediaBridge`; Home.razor is a thin view
@@ -143,5 +148,5 @@ the Redis backplane for multi-instance broadcast. `CallRegistry` domain state re
 | Framework | ASP.NET Core 11.0.1 (GA) |
 | UI | Blazor Web App — static shell + interactive WebAssembly page (P16) |
 | Real-time | SignalR (signaling) + WebRTC (media) |
-| Testing | xUnit 2.9 + Moq 4.20 + bUnit 1.40 (76 tests) |
+| Testing | xUnit 2.9 + Moq 4.20 + bUnit 1.40 + Playwright E2E (109 unit/component + 2 browser flows) |
 | Browser APIs | getUserMedia, RTCPeerConnection, Web Audio API |

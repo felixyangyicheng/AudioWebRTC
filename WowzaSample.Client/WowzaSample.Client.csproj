@@ -9,6 +9,11 @@
     <!-- Web App template convention: the client contributes static web
          assets (framework files) but is not a standalone app. -->
     <StaticWebAssetProjectMode>Default</StaticWebAssetProjectMode>
+    <!-- A1: ahead-of-time compile the WASM payload in Release (needs the
+         wasm-tools workload; Debug builds stay fast/IL-only). Cuts the big
+         dotnet.native.wasm payload's interpretation overhead and improves
+         first-call responsiveness at the cost of longer publish times. -->
+    <RunAOTCompilation Condition="'$(Configuration)' == 'Release'">true</RunAOTCompilation>
   </PropertyGroup>
 
   <ItemGroup>
