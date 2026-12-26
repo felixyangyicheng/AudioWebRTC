@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.SignalR;
 using WowzaSample.Models;
 using WowzaSample.Services;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.Extensions.Logging;
 
 namespace WowzaSample.Hubs
 {
@@ -15,11 +16,13 @@ namespace WowzaSample.Hubs
     {
         private readonly ICallRegistry _registry;
         private readonly IUserListBroadcaster _broadcaster;
+        private readonly ILogger<WebRTCHub> _logger;
 
-        public WebRTCHub(ICallRegistry registry, IUserListBroadcaster broadcaster)
+        public WebRTCHub(ICallRegistry registry, IUserListBroadcaster broadcaster, ILogger<WebRTCHub> logger)
         {
             _registry = registry;
             _broadcaster = broadcaster;
+            _logger = logger;
         }
 
         public async Task Join(string username)
@@ -34,11 +37,14 @@ namespace WowzaSample.Hubs
             if (!joined)
             {
                 // S3: lobby capacity reached — reject politely.
+                _logger.LogInformation("Join rejected (lobby full): {Username} {ConnectionId}", username, Context.ConnectionId);
                 await Clients.Caller.callDeclined(
                     new User { Username = username, ConnectionId = Context.ConnectionId },
                     "The lobby is full. Please try again later.");
                 return;
             }
+
+            _logger.LogDebug("Join: {Username} {ConnectionId}", username, Context.ConnectionId);
 
             // Send down the new list to all clients
             SendUserListUpdate();
@@ -46,6 +52,8 @@ namespace WowzaSample.Hubs
 
         public override async Task OnDisconnectedAsync(Exception? exception)
         {
+            _logger.LogDebug("Disconnect: {ConnectionId}", Context.ConnectionId);
+
             // Hang up any calls the user is in
             await HangUp(); // Gets the user from "Context" which is available in the whole hub
 
@@ -84,11 +92,12 @@ namespace WowzaSample.Hubs
                 await Clients.Client(targetConnectionId).incomingCall(callingUser);
 
                 // Create an offer
-                if (!await _registry.TryAddOfferAsync(callingUser, targetUser))
-                {
-                    // S3: caller has too many unanswered calls outstanding.
-                    await Clients.Caller.callDeclined(targetUser, "You have too many pending calls — hang up first.");
-                }
+            if (!await _registry.TryAddOfferAsync(callingUser, targetUser))
+            {
+                // S3: caller has too many unanswered calls outstanding.
+                _logger.LogInformation("CallUser rejected (pending cap): {ConnectionId} -> {Target}", Context.ConnectionId, targetConnectionId);
+                await Clients.Caller.callDeclined(targetUser, "You have too many pending calls — hang up first.");
+            }
             }
         }
 

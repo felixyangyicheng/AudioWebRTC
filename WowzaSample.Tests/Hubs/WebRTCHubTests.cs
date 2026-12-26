@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.SignalR;
 using Moq;
+using Microsoft.Extensions.Logging.Abstractions;
 using WowzaSample.Hubs;
 using WowzaSample.Models;
 using WowzaSample.Services;
@@ -69,7 +70,7 @@ public class WebRTCHubTests
 
             var groupsMock = new Mock<IGroupManager>();
 
-            var hub = new WebRTCHub(Registry, BroadcasterMock.Object)
+            var hub = new WebRTCHub(Registry, BroadcasterMock.Object, NullLogger<WebRTCHub>.Instance)
             {
                 Clients = ClientsMock.Object,
                 Context = contextMock.Object,
