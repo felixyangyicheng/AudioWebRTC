@@ -75,7 +75,7 @@ AudioWebRTC/
 ```bash
 dotnet run --project WowzaSample
 ```
-Open two browser tabs at `https://localhost:5001`. Enter a username in each, then click a user to call.
+Open two browser tabs at `https://localhost:5001`, sign in with two different accounts (demo cookie login — any name, no password), then enter a display name in each tab and click a user to call.
 
 ### Test
 ```bash
@@ -110,7 +110,14 @@ They are server-rendered into `window.appConfig.turnServer` (empty `urls` skips 
 Production should prefer a TURN REST API issuing short-lived HMAC credentials.
 
 ### CORS
-Restricted to localhost origins in `Program.cs`. For production, add your domain(s) to `WithOrigins(...)`.
+Allowed browser origins come from configuration (S5): `Cors:AllowedOrigins` in
+`appsettings.json` / environment — it falls back to the dev localhost list when unset.
+
+### Limits
+`Limits:MaxUsers` (default 500) caps the lobby; `Limits:MaxPendingOffersPerCaller`
+(default 3) caps unanswered outbound calls per user (S3). Redis-backed state
+(`SignalR:Redis`) additionally self-heals crashed instances via TTL + `hub.Touch`
+heartbeats (C1).
 
 ### Wire protocol
 SignalR uses **MessagePack** frames when the browser bundles are present
@@ -129,5 +136,5 @@ the Redis backplane for multi-instance broadcast. `CallRegistry` domain state re
 | Framework | ASP.NET Core 11.0.1 (GA) |
 | UI | Blazor Web App — static shell + interactive WebAssembly page (P16) |
 | Real-time | SignalR (signaling) + WebRTC (media) |
-| Testing | xUnit 2.9 + Moq 4.20 + bUnit 1.40 (66 tests) |
+| Testing | xUnit 2.9 + Moq 4.20 + bUnit 1.40 (76 tests) |
 | Browser APIs | getUserMedia, RTCPeerConnection, Web Audio API |

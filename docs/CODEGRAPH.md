@@ -204,11 +204,12 @@ sequenceDiagram
 
 ```
 Program.cs                    ← 10 行装配骨架（唯一入口）
-Startup/Startup.Cors.cs       ← AddAppCors       CORS 白名单
+Startup/Startup.Cors.cs       ← AddAppCors       CORS 白名单（配置化，S5）
+Startup/Startup.Auth.cs       ← AddAppAuth       Cookie 认证 + /account/login|logout（S2）
 Startup/Startup.SignalR.cs    ← AddAppSignalR    AddSignalR + msgpack + 可选 Redis backplane + WS-only/keepalive
 Startup/Startup.State.cs      ← AddAppState      ICallRegistry（内存|Redis 二选一）+ Broadcaster
 Startup/Startup.Blazor.cs     ← AddAppBlazor     RazorComponents + Server/WASM 渲染模式
-Startup/Startup.Pipeline.cs   ← UseAppPipeline   StaticFiles → Cors → Antiforgery
+Startup/Startup.Pipeline.cs   ← UseAppPipeline   异常/HSTS/HTTPS → StaticAssets → Cors → Antiforgery → Auth → 登录闸
 Startup/Startup.Endpoints.cs  ← MapAppEndpoints  /Hubs/WebRTCHub + Razor components + Client 附加程序集
 ```
 
@@ -217,13 +218,15 @@ Startup/Startup.Endpoints.cs  ← MapAppEndpoints  /Hubs/WebRTCHub + Razor compo
 | 路径 | 状态 |
 |---|---|
 | `Scripts/signalingBridge.js` · `Scripts/webrtcInterop.js` | ✅ 在用（ES 模块，按需 import） |
-| `lib/signalr.min.js` | ✅ 在用（**@microsoft/signalr 3.1.31** UMD 全局，App.razor 引入） |
+| `lib/signalr.min.js` | ✅ 在用（**@microsoft/signalr 3.1.31** UMD，signalingBridge 按需注入，P11） |
 | `lib/msgpack5.min.js` + `lib/signalr-protocol-msgpack.min.js` | ✅ 在用（MessagePack 协议，3.1.31；bridge 特性检测，失败自动回退 JSON） |
-| `Content/bootstrap/css` + `Content/icomoon` + `Content/Site.css` | ✅ 在用（样式/图标） |
-| `Content/icomoon/fonts/icomoon.woff2` | ✅ 在用（**7 字形子集**，1.2 KB；woff 为旧浏览器回退） |
+| `Content/site-bootstrap.css`（5.1 KB） | ✅ 在用（W1：手制 Bootstrap-3 子集，替代 138 KB 原包） |
+| `Content/bootstrap-icons`（980 B woff2） | ✅ 在用（P13：6 字形子集） |
+| `Content/Site.css` | ✅ 在用（W1 同步清掉 MVC 死规则，补基础排版） |
 | ~~lib/jquery · lib/bootstrap · adapter.js · utilsRTC.js · 非min signalr~~ | 🗑 已删除（提交 8334e4f，−2.8 MB） |
+| ~~Content/bootstrap(3) 138 KB · icomoon 全家 · favicon 32 KB~~ | 🗑 已删除/替换（P13/W1/W2，−190 KB） |
 
-## 9. 性能要点速览（P1–P9 已落地）
+## 9. 性能要点速览（P1–P16 已落地）
 
 | # | 位置 | 手段 |
 |---|---|---|
@@ -244,3 +247,23 @@ Startup/Startup.Endpoints.cs  ← MapAppEndpoints  /Hubs/WebRTCHub + Razor compo
 | P16 | `WowzaSample.Client` | Home/Dialogs/CallTimer/CallSession 迁至 **interactive WebAssembly**：动作与 JS interop 不再过网络 |
 
 至此 P1–P16 全部落地。运维提示：Redis 集成测试通过 `WEBRTC_REDIS_CONNECTION` 环境变量开启（共享行为套件对两种实现跑同一套契约测试）；P16 交互行为需在真实浏览器验证一次。
+
+## 10. 安全与信令加固（S/R/C/A/E/W 轮，2026-12-26）
+
+| # | 位置 | 内容 |
+|---|---|---|
+| S1 | `App.razor` + appsettings + user-secrets | TURN 凭证出仓（历史明文口令需在 numb.viagenie.ca 侧轮换） |
+| S2 | `Startup.Auth.cs` + `Login.razor` | Cookie 登录（antiforgery 表单）、hub `[Authorize]`、`/Hubs` 下 401 而非 302、页面登录闸 |
+| S3 | `ICallRegistry.TryAddUser/TryAddOffer` | `Limits:MaxUsers`(500)/`MaxPendingOffersPerCaller`(3)，Redis 侧 Lua 原子检查 |
+| S4 | `Startup.Pipeline.cs` | UseExceptionHandler(/Error) + HSTS(prod) + HTTPS 重定向 + /not-found 状态码页 |
+| S5 | `Startup.Cors.cs` | 允许源改 `Cors:AllowedOrigins` 配置 |
+| R1 | `webrtcInterop.js` | 早到的远端 ICE 候选入队，pc 创建时冲刷（修 trickle 竞态丢包） |
+| R2 | bridge→WebRTCService→CallSession | pc connectionState 回传：failed/disconnected/closed 自动挂断 + 警告 toast |
+| R3 | `CallSession` | 振铃超时（默 30 s，可注入）无人应答自动回 idle |
+| R4 | `signalingBridge.js` | 服务器重启后指数退避冷重连 + 自动 rejoin（经 OnReconnected 通道） |
+| C1 | `RedisCallRegistry` + hub `Touch` | 每实体独立 key + TTL(120 s)，浏览器 20 s 心跳 Lua 原子续期；进程崩溃状态自愈 |
+| E1/E3 | `.github/workflows/ci.yml` | Release `-warnaserror` + 测试（含 redis:7 服务的契约套件）+ publish + 启动冒烟 |
+| E2 | `Directory.Packages.props` + `global.json` | CPM 集中版本 + SDK 11.0.100 锁定 |
+| E4 | `WebRTCHub` | Join/Disconnect Debug、容量拒绝 Information 结构化日志 |
+| A1/A2/A3 | Client dialogs + Home + MainLayout | role=dialog/aria-modal、Esc 拒接、列表项真 button、shell 显示登录账号 |
+| W1/W2 | `site-bootstrap.css` / favicon | Bootstrap3 138 KB→5.1 KB 手制子集；favicon 32 KB→618 B；Site.css 死规则清理 |
