@@ -28,6 +28,8 @@ public class SignalingService : ISignaling
     public event Func<string, Task>? OnUserLeft;
     public event Func<string, bool, Task>? OnUserBusy;
     public event Func<User, Task>? OnIncomingCall;
+    public event Func<List<User>, Task>? OnCallStarted;
+    public event Func<User, Task>? OnCallJoined;
     public event Func<User, string, Task>? OnCallDeclined;
     public event Func<User, Task>? OnCallAccepted;
     public event Func<User, string, Task>? OnCallEnded;
@@ -131,6 +133,20 @@ public class SignalingService : ISignaling
     {
         if (OnIncomingCall != null)
             await OnIncomingCall.Invoke(caller);
+    }
+
+    [JSInvokable("OnCallStarted")]
+    public async Task OnCallStartedFromJS(List<User> members)
+    {
+        if (OnCallStarted != null)
+            await OnCallStarted.Invoke(members);
+    }
+
+    [JSInvokable("OnCallJoined")]
+    public async Task OnCallJoinedFromJS(User joiner)
+    {
+        if (OnCallJoined != null)
+            await OnCallJoined.Invoke(joiner);
     }
 
     [JSInvokable("OnCallAccepted")]

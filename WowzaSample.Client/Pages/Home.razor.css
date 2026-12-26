@@ -77,6 +77,8 @@
 .user-item.me { font-weight: bold; background: #f9f9f9; }
 .user-item .badge { float: right; margin-top: 2px; }
 
+.partner-lane h4 { margin-bottom: 4px; }
+
 @keyframes spin {
     to { transform: rotate(360deg); }
 }

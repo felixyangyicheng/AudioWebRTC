@@ -406,6 +406,85 @@ public class CallSessionTests
         }
     }
 
+    // ────────────────────────── M2 mesh: multi-partner ──────────────────────────
+
+    [Fact]
+    public async Task CallStarted_AsJoiner_CreatesImpolitePeersWithEveryMember()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer()); // dial busy Bob → hub joins the call
+
+            await signaling.RaiseCallStarted([Peer(), new User { Username = "Carol", ConnectionId = "conn-charlie" }]);
+
+            Assert.Equal(CallPhase.InCall, session.Phase);
+            Assert.Equal(2, session.Partners.Count);
+            Assert.Contains($"peer:{PeerId}:False", media.Calls);
+            Assert.Contains("peer:conn-charlie:False", media.Calls);
+            Assert.NotNull(session.CallStartUtc);
+        }
+    }
+
+    [Fact]
+    public async Task CallJoined_AsMember_AddsPolitePeerForJoiner()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer()); // alice-bob live
+
+            await signaling.RaiseCallJoined(new User { Username = "Carol", ConnectionId = "conn-charlie" });
+
+            Assert.Contains("peer:conn-charlie:True", media.Calls); // joiner offers → we are polite
+            Assert.Equal(2, session.Partners.Count);
+            Assert.Equal(CallPhase.InCall, session.Phase);
+        }
+    }
+
+    [Fact]
+    public async Task CallEnded_InMeshCall_DropsOnlyThatPeer()
+    {
+        var (session, media, signaling, toasts) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseCallStarted([Peer(), new User { Username = "Carol", ConnectionId = "conn-charlie" }]);
+
+            await signaling.RaiseEnded(Peer(), "Bob has hung up.");
+
+            Assert.Equal(CallPhase.InCall, session.Phase);     // still with Carol
+            Assert.Single(session.Partners);
+            Assert.Equal("conn-charlie", session.Partners[0].ConnectionId);
+            Assert.Contains("close:conn-peer", media.Calls);    // only Bob's leg closed
+            Assert.DoesNotContain("closeAll", media.Calls);
+            Assert.Contains(toasts, t => t.Text.Contains("Bob has hung up"));
+        }
+    }
+
+    [Fact]
+    public async Task PeerLost_InMeshCall_DropsOnlyThatPeer()
+    {
+        var (session, media, signaling, toasts) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseCallStarted([Peer(), new User { Username = "Carol", ConnectionId = "conn-charlie" }]);
+
+            await media.RaisePeerState(PeerId, "failed");
+
+            Assert.Equal(CallPhase.InCall, session.Phase);
+            Assert.Single(session.Partners);
+            Assert.Contains(toasts, t => t.Type == ToastType.Warning && t.Text.Contains("Lost Bob"));
+            Assert.DoesNotContain("hangup", signaling.Calls);
+        }
+    }
+
     [Fact]
     public async Task RingTimeout_NoAnswer_AutoHangsUpAndWarns()
     {

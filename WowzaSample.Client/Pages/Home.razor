@@ -102,10 +102,14 @@
 
     <div class="span9">
         <div class="row-fluid">
-            <div class="span6">
-                <h4>Partner</h4>
-                <audio class="audio partner" autoplay controls></audio>
-            </div>
+            @* M2 mesh: one audio lane per active partner. *@
+            @foreach (var partner in Session.Partners)
+            {
+                <div class="span6 partner-lane">
+                    <h4>@partner.Username</h4>
+                    <audio class="audio" data-partner="@partner.ConnectionId" autoplay controls></audio>
+                </div>
+            }
         </div>
     </div>
 </div>

@@ -17,6 +17,10 @@ public interface ISignaling : IAsyncDisposable
     event Func<string, Task>? OnUserLeft;
     event Func<string, bool, Task>? OnUserBusy;
     event Func<User, Task>? OnIncomingCall;
+    // M1/M2 mesh: callStarted → we joined (list of members to peer with);
+    // callJoined → someone joined OUR call (set up a polite peer for them).
+    event Func<List<User>, Task>? OnCallStarted;
+    event Func<User, Task>? OnCallJoined;
     event Func<User, string, Task>? OnCallDeclined;
     event Func<User, Task>? OnCallAccepted;
     event Func<User, string, Task>? OnCallEnded;
@@ -56,6 +60,8 @@ public interface IMediaBridge : IAsyncDisposable
     Task CreatePeerConnectionAsync(string partnerId, bool polite);
     Task SetRemoteDescriptionAsync(string partnerId, string sdpJson);
     Task AddIceCandidateAsync(string partnerId, string? candidateJson);
+    /// <summary>M2: close one mesh leg without touching the others.</summary>
+    Task CloseConnectionAsync(string partnerId);
     Task CloseAllConnectionsAsync();
     Task<bool> ToggleMuteAsync();
 

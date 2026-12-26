@@ -47,7 +47,10 @@ public sealed class CallSession : IAsyncDisposable
     public TransportState Transport { get; private set; } = TransportState.Initializing;
     public string TransportMessage { get; private set; } = "Initializing...";
     public CallPhase Phase { get; private set; } = CallPhase.Idle;
-    public User? Partner { get; private set; }
+    // M2: mesh-aware — a call may hold several partners; Partner exposes the
+    // first for the 1:1 UI affordances (timer/status labels).
+    public IReadOnlyList<User> Partners { get; private set; } = [];
+    public User? Partner => Partners.Count > 0 ? Partners[0] : null;
     public bool Muted { get; private set; }
     public bool RtcConnected { get; private set; }
     /// <summary>UTC instant the active call started (null when idle). The 1s
@@ -115,7 +118,7 @@ public sealed class CallSession : IAsyncDisposable
         }
 
         Phase = CallPhase.Calling;
-        Partner = user;
+        Partners = [user];
         Notify();
 
         await _signaling.CallUserAsync(user.ConnectionId);
@@ -136,7 +139,7 @@ public sealed class CallSession : IAsyncDisposable
         await _media.SetTitleAsync(DefaultTitle);
 
         Phase = CallPhase.InCall;
-        Partner = caller;
+        Partners = [caller];
         Notify();
 
         await _signaling.AnswerCallAsync(true, caller.ConnectionId);
@@ -218,6 +221,8 @@ public sealed class CallSession : IAsyncDisposable
 
         _signaling.OnIncomingCall += OnIncomingCallAsync;
         _signaling.OnCallAccepted += OnCallAcceptedAsync;
+        _signaling.OnCallStarted += OnCallStartedAsync;
+        _signaling.OnCallJoined += OnCallJoinedAsync;
         _signaling.OnCallDeclined += OnCallDeclinedAsync;
         _signaling.OnCallEnded += OnCallEndedAsync;
         _signaling.OnSignalReceived += OnSignalReceivedAsync;
@@ -250,7 +255,7 @@ public sealed class CallSession : IAsyncDisposable
         switch (state)
         {
             case "connected":
-                if (Phase == CallPhase.InCall && Partner?.ConnectionId == partnerId)
+                if (Phase == CallPhase.InCall && Partners.Any(p => p.ConnectionId == partnerId))
                 {
                     RtcConnected = true;
                     Notify();
@@ -260,10 +265,22 @@ public sealed class CallSession : IAsyncDisposable
             case "failed":
             case "disconnected":
             case "closed":
-                if (Phase == CallPhase.InCall && Partner?.ConnectionId == partnerId)
+                // M2 mesh: losing one peer only ends the session when fewer
+                // than two participants remain; otherwise drop that partner.
+                if (Phase == CallPhase.InCall && Partners.Any(p => p.ConnectionId == partnerId))
                 {
-                    _toast.ShowWarning($"Call to {Partner!.Username} was lost ({state}).");
-                    await HangUpAsync();
+                    var lost = Partners.First(p => p.ConnectionId == partnerId);
+                    if (Partners.Count >= 2)
+                    {
+                        Partners = Partners.Where(p => p.ConnectionId != partnerId).ToList();
+                        _toast.ShowWarning($"Lost {lost.Username} ({state}).");
+                        Notify();
+                    }
+                    else
+                    {
+                        _toast.ShowWarning($"Call to {lost.Username} was lost ({state}).");
+                        await HangUpAsync();
+                    }
                 }
                 break;
         }
@@ -281,7 +298,7 @@ public sealed class CallSession : IAsyncDisposable
     private async Task OnCallAcceptedAsync(User acceptingUser)
     {
         Phase = CallPhase.InCall;
-        Partner = acceptingUser;
+        Partners = [acceptingUser];
         Notify();
 
         // T1: we dialed, so we are the impolite peer (our offer wins on collision).
@@ -290,6 +307,41 @@ public sealed class CallSession : IAsyncDisposable
         CancelRingTimeout();
     }
 
+    // M2: WE joined someone else's call — set up impolite peers with every
+    // member (perfect negotiation then produces one offer per peer).
+    private async Task OnCallStartedAsync(List<User> members)
+    {
+        Phase = CallPhase.InCall;
+        Partners = members.ToList();
+        Notify();
+
+        foreach (var member in members)
+        {
+            await StartPeerAsync(member.ConnectionId, polite: false);
+        }
+
+        CallStartUtc = DateTime.UtcNow;
+        CancelRingTimeout();
+    }
+
+    // M2: someone joined OUR call — set up a polite peer for them (they offer).
+    private async Task OnCallJoinedAsync(User joiner)
+    {
+        if (!Partners.Any(p => p.ConnectionId == joiner.ConnectionId))
+        {
+            Partners = [.. Partners, joiner];
+        }
+
+        if (Phase != CallPhase.InCall)
+        {
+            Phase = CallPhase.InCall;
+            CallStartUtc ??= DateTime.UtcNow;
+        }
+
+        Notify();
+
+        await StartPeerAsync(joiner.ConnectionId, polite: true);
+    }
     private async Task OnCallDeclinedAsync(User decliningUser, string reason)
     {
         CancelRingTimeout();
@@ -304,6 +356,24 @@ public sealed class CallSession : IAsyncDisposable
     private async Task OnCallEndedAsync(User user, string reason)
     {
         CancelRingTimeout();
+
+        // M2 mesh: one peer hanging up only removes them from the session;
+        // the call itself survives while at least two participants remain.
+        if (Phase == CallPhase.InCall && Partners.Any(p => p.ConnectionId == user.ConnectionId))
+        {
+            Partners = Partners.Where(p => p.ConnectionId != user.ConnectionId).ToList();
+            await _media.CloseConnectionAsync(user.ConnectionId);
+
+            // Call survives as long as at least one other member remains
+            // (Partners excludes ourselves).
+            if (Partners.Count >= 1)
+            {
+                Notify();
+                _toast.ShowInfo(reason);
+                return;
+            }
+        }
+
         ResetCallState();
         Notify();
 
@@ -374,7 +444,7 @@ public sealed class CallSession : IAsyncDisposable
     private void ResetCallState()
     {
         Phase = CallPhase.Idle;
-        Partner = null;
+        Partners = [];
         Muted = false;
         RtcConnected = false;
         CallStartUtc = null;

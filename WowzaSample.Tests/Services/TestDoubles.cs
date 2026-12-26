@@ -31,6 +31,7 @@ internal sealed class FakeMedia : IMediaBridge
     public Task CreatePeerConnectionAsync(string partnerId, bool polite) { Calls.Add($"peer:{partnerId}:{polite}"); return Task.CompletedTask; }
     public Task SetRemoteDescriptionAsync(string partnerId, string sdpJson) { Calls.Add($"setRemote:{partnerId}:{sdpJson}"); return Task.CompletedTask; }
     public Task AddIceCandidateAsync(string partnerId, string? candidateJson) { Calls.Add($"ice:{partnerId}:{candidateJson ?? "<null>"}"); return Task.CompletedTask; }
+    public Task CloseConnectionAsync(string partnerId) { Calls.Add($"close:{partnerId}"); return Task.CompletedTask; }
     public Task CloseAllConnectionsAsync() { Calls.Add("closeAll"); return Task.CompletedTask; }
     public Task<bool> ToggleMuteAsync() { Calls.Add("mute"); return Task.FromResult(true); }
     public Task SetTitleAsync(string title) { Calls.Add($"title:{title}"); return Task.CompletedTask; }
@@ -59,6 +60,8 @@ internal sealed class FakeSignaling : ISignaling
     public event Func<string, Task>? OnUserLeft;
     public event Func<string, bool, Task>? OnUserBusy;
     public event Func<User, Task>? OnIncomingCall;
+    public event Func<List<User>, Task>? OnCallStarted;
+    public event Func<User, Task>? OnCallJoined;
     public event Func<User, string, Task>? OnCallDeclined;
     public event Func<User, Task>? OnCallAccepted;
     public event Func<User, string, Task>? OnCallEnded;
@@ -84,6 +87,8 @@ internal sealed class FakeSignaling : ISignaling
     public Task RaiseUserLeft(string connectionId) => OnUserLeft?.Invoke(connectionId) ?? Task.CompletedTask;
     public Task RaiseUserBusy(string connectionId, bool inCall) => OnUserBusy?.Invoke(connectionId, inCall) ?? Task.CompletedTask;
     public Task RaiseIncoming(User user) => OnIncomingCall?.Invoke(user) ?? Task.CompletedTask;
+    public Task RaiseCallStarted(List<User> members) => OnCallStarted?.Invoke(members) ?? Task.CompletedTask;
+    public Task RaiseCallJoined(User joiner) => OnCallJoined?.Invoke(joiner) ?? Task.CompletedTask;
     public Task RaiseAccepted(User user) => OnCallAccepted?.Invoke(user) ?? Task.CompletedTask;
     public Task RaiseDeclined(User user, string reason) => OnCallDeclined?.Invoke(user, reason) ?? Task.CompletedTask;
     public Task RaiseEnded(User user, string reason) => OnCallEnded?.Invoke(user, reason) ?? Task.CompletedTask;

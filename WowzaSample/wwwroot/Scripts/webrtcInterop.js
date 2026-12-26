@@ -279,7 +279,8 @@ export function createPeerConnection(partnerId, polite) {
     // Remote track → attach to audio element
     pc.ontrack = (evt) => {
         console.log("WebRTC: Remote track received");
-        const audio = document.querySelector(".audio.partner");
+        // M2 mesh: each partner has its own <audio data-partner="…"> lane.
+        const audio = document.querySelector('audio[data-partner="' + partnerId + '"]');
         if (audio) {
             audio.srcObject = evt.streams[0];
             console.log("WebRTC: Attached remote stream to audio element");
@@ -376,7 +377,7 @@ export function closeConnection(partnerId) {
     }
     delete state.pendingCandidates[partnerId];
 
-    const audio = document.querySelector(".audio.partner");
+    const audio = document.querySelector('audio[data-partner="' + partnerId + '"]');
     if (audio) {
         audio.srcObject = null;
     }

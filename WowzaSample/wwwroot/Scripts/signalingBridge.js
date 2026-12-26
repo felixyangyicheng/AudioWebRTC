@@ -101,6 +101,9 @@ export async function start(hubUrl, ref, username) {
     on("userLeft", "OnUserLeft");
     on("userBusy", "OnUserBusy");
     on("incomingCall", "OnIncomingCall");
+    // M1/M2: mesh join notifications.
+    on("callStarted", "OnCallStarted");
+    on("callJoined", "OnCallJoined");
     on("callAccepted", "OnCallAccepted");
     on("callDeclined", "OnCallDeclined");
     on("callEnded", "OnCallEnded");

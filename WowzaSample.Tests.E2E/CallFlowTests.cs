@@ -140,4 +140,60 @@ public class CallFlowTests
             playwright.Dispose();
         }
     }
+
+    [Fact]
+    public async Task ThreeUsers_MeshJoinAndPartialHangup()
+    {
+        if (!WebAppFixture.Enabled)
+        {
+            _output.WriteLine($"{WebAppFixture.EnvFlag}=1 not set; E2E skipped.");
+            return;
+        }
+
+        var (playwright, browser) = await LaunchBrowserAsync();
+        var errors = new List<string>();
+        try
+        {
+            var alice = await SignInAsync(browser, "alice", errors);
+            var bob = await SignInAsync(browser, "bob", errors);
+            var carol = await SignInAsync(browser, "carol", errors);
+
+            await JoinLobbyAsync(alice, "Alice");
+            await JoinLobbyAsync(bob, "Bob");
+            await JoinLobbyAsync(carol, "Carol");
+
+            // 1:1 first: alice ↔ bob.
+            await alice.Locator("button[aria-label='Call Bob']").ClickAsync();
+            await bob.Locator("div[role='dialog'][aria-label='Incoming call']").WaitForAsync(new() { Timeout = 20_000 });
+            await bob.GetByRole(AriaRole.Button, new() { Name = "Accept" }).ClickAsync();
+            await alice.Locator(".call-timer").WaitForAsync(new() { Timeout = 20_000 });
+            await bob.Locator(".call-timer").WaitForAsync();
+
+            // Carol dials busy Alice → MESH JOIN the alice-bob call.
+            await carol.Locator("button[aria-label='Call Alice']").WaitForAsync();
+            await carol.Locator("button[aria-label='Call Alice']").ClickAsync();
+            await carol.Locator(".call-timer").WaitForAsync(new() { Timeout = 20_000 });
+
+            // Existing members see Carol arrive and hold two audio lanes.
+            await alice.Locator("audio[data-partner]").First.WaitForAsync(new() { Timeout = 20_000 });
+            await bob.Locator("audio[data-partner]").First.WaitForAsync();
+            Assert.Equal(2, await alice.Locator("audio[data-partner]").CountAsync());
+
+            // Bob leaves: the alice↔carol leg survives.
+            await bob.GetByRole(AriaRole.Button, new() { Name = "Hang Up" }).ClickAsync();
+            await carol.Locator(".call-timer").WaitForAsync(new() { Timeout = 20_000 });
+            Assert.Contains("Bob has hung up", await carol.TextContentAsync(".toast-container") ?? "");
+
+            Assert.Empty(errors);
+        }
+        finally
+        {
+            if (errors.Count > 0)
+            {
+                _output.WriteLine("PAGE ERRORS: " + string.Join(" | ", errors));
+            }
+            await browser.CloseAsync();
+            playwright.Dispose();
+        }
+    }
 }
