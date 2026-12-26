@@ -95,6 +95,9 @@ public class WebRTCHubTests
         Assert.Equal(CallerId, user.ConnectionId);
         Assert.False(user.InCall);
 
+        b.CallerProxy.Verify(
+            p => p.updateUserList(It.Is<List<User>>(l => l.Count == 1 && l[0].Username == "Alice")),
+            Times.Once); // D1: authoritative full sync goes to the joiner only
         b.BroadcasterMock.Verify(x => x.NotifyChanged(), Times.Once);
     }
 

@@ -101,6 +101,27 @@ public class CallSessionTests
         }
     }
 
+    [Fact]
+    public async Task DeltaUpdates_AreAppliedIncrementallyAndIdempotently()
+    {
+        var (session, _, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+
+            await signaling.RaiseUsers([new User { Username = "me", ConnectionId = MyId }]);
+            await signaling.RaiseUserJoined(Peer());
+            await signaling.RaiseUserJoined(Peer());   // duplicate join = upsert, no double entry
+            Assert.Equal(2, session.Users.Count);
+
+            await signaling.RaiseUserBusy(PeerId, true);
+            Assert.True(session.Users.Single(u => u.ConnectionId == PeerId).InCall);
+
+            await signaling.RaiseUserLeft(PeerId);
+            Assert.Single(session.Users);
+        }
+    }
+
     // ────────────────────────── Call flow ──────────────────────────
 
     [Fact]

@@ -9,20 +9,28 @@ using Xunit;
 namespace WowzaSample.Tests.Services;
 
 /// <summary>
-/// Behavior tests for the coalesced user-list broadcaster (perf P2).
-/// Timing margins: coalesce window is 100 ms; waits use 300–400 ms.
+/// Behavior tests for the coalesced, delta-based user-list broadcaster
+/// (perf P2 + D1). Timing margins: coalesce window is 100 ms; waits use 350 ms.
 /// </summary>
 public class UserListBroadcasterTests
 {
-    private static (UserListBroadcaster Broadcaster, CallRegistry Registry, List<List<User>> Sent) Create()
+    private static (UserListBroadcaster Broadcaster, CallRegistry Registry, List<string> Sent) Create()
     {
         var registry = new CallRegistry();
+        var sent = new List<string>();
         var allProxy = new Mock<IWebRTCHub>();
 
-        var sent = new List<List<User>>();
         allProxy
-            .Setup(p => p.updateUserList(It.IsAny<List<User>>()))
-            .Callback<List<User>>(l => sent.Add(l))
+            .Setup(p => p.userJoined(It.IsAny<User>()))
+            .Callback<User>(u => sent.Add($"joined:{u.ConnectionId}"))
+            .Returns(Task.CompletedTask);
+        allProxy
+            .Setup(p => p.userLeft(It.IsAny<string>()))
+            .Callback<string>(id => sent.Add($"left:{id}"))
+            .Returns(Task.CompletedTask);
+        allProxy
+            .Setup(p => p.userBusy(It.IsAny<string>(), It.IsAny<bool>()))
+            .Callback<string, bool>((id, busy) => sent.Add($"busy:{id}:{busy}"))
             .Returns(Task.CompletedTask);
 
         var clientsMock = new Mock<IHubClients<IWebRTCHub>>();
@@ -38,7 +46,7 @@ public class UserListBroadcasterTests
     private static Task WaitForBroadcastAsync() => Task.Delay(350);
 
     [Fact]
-    public async Task NotifyChanged_Burst_CoalescesIntoSingleSend()
+    public async Task NotifyChanged_Burst_CoalescesIntoSingleDeltaPass()
     {
         var (broadcaster, registry, sent) = Create();
         using (broadcaster)
@@ -51,14 +59,15 @@ public class UserListBroadcasterTests
 
             await WaitForBroadcastAsync();
 
-            Assert.Single(sent);
-            // The single frame carries the latest state (all 5 users).
-            Assert.Equal(5, sent[0].Count);
+            // One burst → one snapshot read → exactly 5 join deltas (and, above
+            // all, NOT one full updateUserList frame per notification).
+            Assert.Equal(5, sent.Count);
+            Assert.All(sent, s => Assert.StartsWith("joined:", s));
         }
     }
 
     [Fact]
-    public async Task NotifyChanged_SnapshotCarriesInCallFlags()
+    public async Task NotifyChanged_SendsBusyDeltaOnStateFlip()
     {
         var (broadcaster, registry, sent) = Create();
         using (broadcaster)
@@ -67,13 +76,38 @@ public class UserListBroadcasterTests
             var bob = new User { Username = "Bob", ConnectionId = "conn-b" };
             registry.AddUser(alice);
             registry.AddUser(bob);
-            registry.TryStartCall(alice, bob);
 
+            broadcaster.NotifyChanged();
+            await WaitForBroadcastAsync();
+            sent.Clear(); // baseline joins discarded
+
+            registry.TryStartCall(alice, bob);
+            broadcaster.NotifyChanged();
+            await WaitForBroadcastAsync();
+
+            Assert.Equal(2, sent.Count);
+            Assert.Contains("busy:conn-a:True", sent);
+            Assert.Contains("busy:conn-b:True", sent);
+        }
+    }
+
+    [Fact]
+    public async Task NotifyChanged_LeftDeltaOnRemove()
+    {
+        var (broadcaster, registry, sent) = Create();
+        using (broadcaster)
+        {
+            registry.AddUser(new User { Username = "Alice", ConnectionId = "conn-a" });
+            broadcaster.NotifyChanged();
+            await WaitForBroadcastAsync();
+            sent.Clear();
+
+            registry.RemoveUser("conn-a");
             broadcaster.NotifyChanged();
             await WaitForBroadcastAsync();
 
             Assert.Single(sent);
-            Assert.All(sent[0], u => Assert.True(u.InCall));
+            Assert.Contains("left:conn-a", sent);
         }
     }
 
@@ -86,13 +120,15 @@ public class UserListBroadcasterTests
             registry.AddUser(new User { Username = "Alice", ConnectionId = "conn-a" });
             broadcaster.NotifyChanged();
             await WaitForBroadcastAsync();
+            Assert.Contains("joined:conn-a", sent);
+            sent.Clear();
 
             registry.AddUser(new User { Username = "Bob", ConnectionId = "conn-b" });
             broadcaster.NotifyChanged();
             await WaitForBroadcastAsync();
 
-            Assert.Equal(2, sent.Count);
-            Assert.Equal(2, sent[^1].Count);
+            Assert.Single(sent);
+            Assert.Contains("joined:conn-b", sent);
         }
     }
 }

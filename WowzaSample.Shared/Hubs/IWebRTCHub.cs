@@ -12,6 +12,18 @@ public interface IWebRTCHub
     /// <summary>Broadcast after every membership/call state change.</summary>
     Task updateUserList(List<User> users);
 
+    // ── Delta broadcast (D1): only changes go over the wire; updateUserList
+    // is reserved for full-sync (sent to each caller right after Join).
+
+    /// <summary>A user joined the lobby.</summary>
+    Task userJoined(User user);
+
+    /// <summary>A user left the lobby.</summary>
+    Task userLeft(string connectionId);
+
+    /// <summary>A user's busy state flipped.</summary>
+    Task userBusy(string connectionId, bool inCall);
+
     /// <summary>Sent to the callee when someone dials them.</summary>
     Task incomingCall(User caller);
 

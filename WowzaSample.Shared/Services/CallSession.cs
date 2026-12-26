@@ -189,6 +189,33 @@ public sealed class CallSession : IAsyncDisposable
         _wired = true;
 
         _signaling.OnUserListUpdated += users => { Users = users; Notify(); return Task.CompletedTask; };
+
+        // D1: incremental lobby updates (all operations are idempotent so a
+        // delta racing a full sync can never corrupt the list).
+        _signaling.OnUserJoined += user =>
+        {
+            var list = Users.ToList();
+            var i = list.FindIndex(u => u.ConnectionId == user.ConnectionId);
+            if (i >= 0) list[i] = user; else list.Add(user);
+            Users = list;
+            Notify();
+            return Task.CompletedTask;
+        };
+        _signaling.OnUserLeft += connectionId =>
+        {
+            var list = Users.Where(u => u.ConnectionId != connectionId).ToList();
+            Users = list;
+            Notify();
+            return Task.CompletedTask;
+        };
+        _signaling.OnUserBusy += (connectionId, inCall) =>
+        {
+            var me = Users.FirstOrDefault(u => u.ConnectionId == connectionId);
+            if (me is not null) me.InCall = inCall;
+            Notify();
+            return Task.CompletedTask;
+        };
+
         _signaling.OnIncomingCall += OnIncomingCallAsync;
         _signaling.OnCallAccepted += OnCallAcceptedAsync;
         _signaling.OnCallDeclined += OnCallDeclinedAsync;

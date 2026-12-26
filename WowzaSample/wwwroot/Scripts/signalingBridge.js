@@ -96,6 +96,10 @@ export async function start(hubUrl, ref, username) {
         dotNetRef.invokeMethodAsync(handler, ...args));
 
     on("updateUserList", "OnUserListUpdated");
+    // D1: delta events.
+    on("userJoined", "OnUserJoined");
+    on("userLeft", "OnUserLeft");
+    on("userBusy", "OnUserBusy");
     on("incomingCall", "OnIncomingCall");
     on("callAccepted", "OnCallAccepted");
     on("callDeclined", "OnCallDeclined");

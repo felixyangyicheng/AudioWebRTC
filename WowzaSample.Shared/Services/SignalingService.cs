@@ -24,6 +24,9 @@ public class SignalingService : ISignaling
 
     // Hub → client callbacks
     public event Func<List<User>, Task>? OnUserListUpdated;
+    public event Func<User, Task>? OnUserJoined;
+    public event Func<string, Task>? OnUserLeft;
+    public event Func<string, bool, Task>? OnUserBusy;
     public event Func<User, Task>? OnIncomingCall;
     public event Func<User, string, Task>? OnCallDeclined;
     public event Func<User, Task>? OnCallAccepted;
@@ -100,6 +103,27 @@ public class SignalingService : ISignaling
     {
         if (OnUserListUpdated != null)
             await OnUserListUpdated.Invoke(users);
+    }
+
+    [JSInvokable("OnUserJoined")]
+    public async Task OnUserJoinedFromJS(User user)
+    {
+        if (OnUserJoined != null)
+            await OnUserJoined.Invoke(user);
+    }
+
+    [JSInvokable("OnUserLeft")]
+    public async Task OnUserLeftFromJS(string connectionId)
+    {
+        if (OnUserLeft != null)
+            await OnUserLeft.Invoke(connectionId);
+    }
+
+    [JSInvokable("OnUserBusy")]
+    public async Task OnUserBusyFromJS(string connectionId, bool inCall)
+    {
+        if (OnUserBusy != null)
+            await OnUserBusy.Invoke(connectionId, inCall);
     }
 
     [JSInvokable("OnIncomingCall")]

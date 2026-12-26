@@ -12,6 +12,10 @@ public interface ISignaling : IAsyncDisposable
     string? MyUsername { get; }
 
     event Func<List<User>, Task>? OnUserListUpdated;
+    // D1: lobby deltas (upsert / remove / busy-flag flip), applied incrementally.
+    event Func<User, Task>? OnUserJoined;
+    event Func<string, Task>? OnUserLeft;
+    event Func<string, bool, Task>? OnUserBusy;
     event Func<User, Task>? OnIncomingCall;
     event Func<User, string, Task>? OnCallDeclined;
     event Func<User, Task>? OnCallAccepted;

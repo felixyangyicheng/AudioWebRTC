@@ -55,6 +55,9 @@ internal sealed class FakeSignaling : ISignaling
     public string? MyUsername { get; set; }
 
     public event Func<List<User>, Task>? OnUserListUpdated;
+    public event Func<User, Task>? OnUserJoined;
+    public event Func<string, Task>? OnUserLeft;
+    public event Func<string, bool, Task>? OnUserBusy;
     public event Func<User, Task>? OnIncomingCall;
     public event Func<User, string, Task>? OnCallDeclined;
     public event Func<User, Task>? OnCallAccepted;
@@ -77,6 +80,9 @@ internal sealed class FakeSignaling : ISignaling
     public Task SendSignalAsync(string signal, string targetConnectionId) { Calls.Add($"signal:{signal}:{targetConnectionId}"); return Task.CompletedTask; }
 
     public Task RaiseUsers(List<User> users) => OnUserListUpdated?.Invoke(users) ?? Task.CompletedTask;
+    public Task RaiseUserJoined(User user) => OnUserJoined?.Invoke(user) ?? Task.CompletedTask;
+    public Task RaiseUserLeft(string connectionId) => OnUserLeft?.Invoke(connectionId) ?? Task.CompletedTask;
+    public Task RaiseUserBusy(string connectionId, bool inCall) => OnUserBusy?.Invoke(connectionId, inCall) ?? Task.CompletedTask;
     public Task RaiseIncoming(User user) => OnIncomingCall?.Invoke(user) ?? Task.CompletedTask;
     public Task RaiseAccepted(User user) => OnCallAccepted?.Invoke(user) ?? Task.CompletedTask;
     public Task RaiseDeclined(User user, string reason) => OnCallDeclined?.Invoke(user, reason) ?? Task.CompletedTask;

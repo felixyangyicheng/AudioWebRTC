@@ -51,7 +51,9 @@ namespace WowzaSample.Hubs
 
             _logger.LogDebug("Join: {Username} {ConnectionId}", username, Context.ConnectionId);
 
-            // Send down the new list to all clients
+            // D1: the lobby moves via deltas; give THIS client one authoritative
+            // full list (it missed every prior delta).
+            await Clients.Caller.updateUserList(await _registry.GetUserListSnapshotAsync());
             SendUserListUpdate();
 
             return Context.ConnectionId;

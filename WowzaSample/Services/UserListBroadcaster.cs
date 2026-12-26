@@ -6,7 +6,11 @@ namespace WowzaSample.Services;
 
 /// <summary>
 /// Requests a user-list broadcast. Cheap and non-blocking: hub methods call
-/// this instead of awaiting a full-list send per event (perf P2).
+/// this instead of awaiting a full-list send per event (perf P2). The fire
+/// step computes a DIFF against the previously broadcast snapshot and sends
+/// only userJoined / userLeft / userBusy deltas (D1) — O(changes) instead of
+/// O(N) per event. Full-sync for fresh clients happens via the caller-targeted
+/// updateUserList in <see cref="WebRTCHub.Join"/>.
 /// </summary>
 public interface IUserListBroadcaster
 {
@@ -28,6 +32,9 @@ public sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
     private readonly ICallRegistry _registry;
     private readonly Lock _gate = new();
     private Timer? _timer;
+    // Value baseline (connId → InCall). GetUserListSnapshot mutates shared User
+    // instances, so keeping the previous List<User> would alias live state.
+    private Dictionary<string, bool> _previous = [];
 
     public UserListBroadcaster(IHubContext<WebRTCHub, IWebRTCHub> hubContext, ICallRegistry registry)
     {
@@ -58,11 +65,45 @@ public sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
         // shutdown mid-send) are logged-and-swallowed, never rethrown.
         try
         {
-            await _hubContext.Clients.All.updateUserList(await _registry.GetUserListSnapshotAsync());
+            var current = await _registry.GetUserListSnapshotAsync();
+            var (joined, left, busy) = Diff(_previous, current);
+            _previous = current.ToDictionary(u => u.ConnectionId, u => u.InCall);
+
+            var clients = _hubContext.Clients.All;
+            foreach (var user in joined)
+            {
+                // Idempotent on the client (upsert): fresh joiners may also
+                // receive their own delta right after their full sync.
+                await clients.userJoined(user);
+            }
+
+            foreach (var connectionId in left)
+            {
+                await clients.userLeft(connectionId);
+            }
+
+            foreach (var (connectionId, inCall) in busy)
+            {
+                await clients.userBusy(connectionId, inCall);
+            }
         }
         catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
         }
+    }
+
+    private static (List<User> Joined, List<string> Left, List<(string ConnectionId, bool InCall)> Busy)
+        Diff(Dictionary<string, bool> previous, List<User> current)
+    {
+        var joined = current.Where(u => !previous.ContainsKey(u.ConnectionId)).ToList();
+        var currIds = new HashSet<string>(current.Select(u => u.ConnectionId));
+        var left = previous.Keys.Where(id => !currIds.Contains(id)).ToList();
+        var busy = current
+            .Where(u => previous.TryGetValue(u.ConnectionId, out var old) && old != u.InCall)
+            .Select(u => (u.ConnectionId, u.InCall))
+            .ToList();
+
+        return (joined, left, busy);
     }
 
     public void Dispose()
