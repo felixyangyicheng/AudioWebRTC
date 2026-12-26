@@ -1,3 +1,7 @@
+@using Microsoft.AspNetCore.Html
+@using System.Text
+@using System.Text.Json
+@inject Microsoft.Extensions.Configuration.IConfiguration Config
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -18,13 +22,12 @@
     <Routes />
     <script src="_framework/blazor.web.js"></script>
     <script>
-        // Server-rendered configuration for the WebRTC bridge
+        // Server-rendered configuration for the WebRTC bridges.
+        // S1: TURN settings come from configuration (appsettings / user-secrets
+        // / env) — no more credentials committed to git. Production should use
+        // a TURN REST API issuing short-lived HMAC credentials instead.
         window.appConfig = {
-            turnServer: {
-                urls: "turn:numb.viagenie.ca:3478?transport=udp",
-                username: "shahzad@fms-tech.com",
-                credential: "P@ssw0rdfms"
-            },
+            turnServer: @((MarkupString)TurnJson),
             // Set true to bundle ICE candidates inside the SDP (fewer hub
             // round-trips, slightly slower setup). See webrtcInterop.js.
             nonTrickle: false,
@@ -38,3 +41,14 @@
        /Scripts/signalingBridge.js and /Scripts/webrtcInterop.js *@
 </body>
 </html>
+
+@code {
+    /// <summary>Serializes the TURN block for the inline script (JSON is a valid JS
+    /// literal). Injected with MarkupString so Razor emits it raw inside &lt;script&gt;.</summary>
+    private string TurnJson => JsonSerializer.Serialize(new
+    {
+        urls = Config["Turn:Urls"] ?? string.Empty,
+        username = Config["Turn:Username"] ?? string.Empty,
+        credential = Config["Turn:Credential"] ?? string.Empty,
+    });
+}

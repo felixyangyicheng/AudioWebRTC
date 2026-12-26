@@ -4,6 +4,8 @@
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
+    <!-- S1: keeps TURN credentials out of git (dotnet user-secrets set "Turn:Credential" ...). -->
+    <UserSecretsId>8d63776b-audio-webrtc-wowzasample</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

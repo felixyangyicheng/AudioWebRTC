@@ -19,7 +19,9 @@ function peerConfig() {
     const servers = [
         { urls: "stun:stun.l.google.com:19302" },
     ];
-    if (window.appConfig && window.appConfig.turnServer) {
+    // S1: TURN is now config-driven; skip when the admin left it blank.
+    const turn = window.appConfig && window.appConfig.turnServer;
+    if (turn && turn.urls) {
         servers.push(window.appConfig.turnServer);
     }
     return { iceServers: servers };

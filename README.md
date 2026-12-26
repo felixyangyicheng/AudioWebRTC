@@ -98,16 +98,16 @@ dotnet test
 ## Configuration
 
 ### ICE Servers
-TURN credentials are set in `Components/App.razor` via `window.appConfig`:
-```js
-window.appConfig = {
-    turnServer: {
-        urls: "turn:yourserver:3478?transport=udp",
-        username: "your-user",
-        credential: "your-pass"
-    }
-};
+TURN settings are configuration-driven (S1) — `Turn:Urls` / `Turn:Username` /
+`Turn:Credential` in `appsettings.json`, or keep secrets out of git with
+user-secrets:
+```bash
+dotnet user-secrets --project WowzaSample set "Turn:Urls" "turn:yourserver:3478?transport=udp"
+dotnet user-secrets --project WowzaSample set "Turn:Username" "your-user"
+dotnet user-secrets --project WowzaSample set "Turn:Credential" "your-pass"
 ```
+They are server-rendered into `window.appConfig.turnServer` (empty `urls` skips TURN).
+Production should prefer a TURN REST API issuing short-lived HMAC credentials.
 
 ### CORS
 Restricted to localhost origins in `Program.cs`. For production, add your domain(s) to `WithOrigins(...)`.
