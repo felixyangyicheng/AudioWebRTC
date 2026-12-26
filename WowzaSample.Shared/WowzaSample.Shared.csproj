@@ -9,7 +9,7 @@
   <ItemGroup>
     <!-- JS-interop bridges + CallSession live here so BOTH the server and the
          WebAssembly client can use the same orchestration code (perf P16). -->
-    <PackageReference Include="Microsoft.JSInterop" Version="11.0.1" />
+    <PackageReference Include="Microsoft.JSInterop"  />
   </ItemGroup>
 
 </Project>
