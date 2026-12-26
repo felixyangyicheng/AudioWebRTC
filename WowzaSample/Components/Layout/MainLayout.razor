@@ -1,12 +1,22 @@
 @inherits LayoutComponentBase
+@inject IHttpContextAccessor HttpAccessor
 
 <div class="navbar navbar-inverse navbar-fixed-top">
     <div class="navbar-inner">
         <div class="container-fluid">
             <a class="brand pull-left" href="#">WebRTC Audio Caller</a>
             <div class="nav-collapse collapse">
+                @* A3/S2: the signed-in account comes from the auth cookie
+                   (server-rendered); the demo display name is still chosen in
+                   the app itself. Logout posts back to the server. *@
                 <p class="navbar-text pull-right">
-                    You are <span>@Username</span>
+                    Signed in as <strong>@Account</strong>
+                    @if (Account.Length > 0)
+                    {
+                        <form method="post" action="/account/logout" style="display:inline; margin-left:10px;">
+                            <button type="submit" class="btn btn-mini">Sign out</button>
+                        </form>
+                    }
                 </p>
             </div>
         </div>
@@ -28,6 +38,5 @@
    scoped ToastService subscription runs in the browser, not statically here. *@
 
 @code {
-    [Parameter]
-    public string Username { get; set; } = "";
+    private string Account => HttpAccessor.HttpContext?.User.Identity?.Name ?? "";
 }

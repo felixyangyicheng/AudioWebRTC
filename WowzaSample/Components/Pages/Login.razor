@@ -1,0 +1,37 @@
+@page "/login"
+@inject IHttpContextAccessor HttpAccessor
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
+
+@* S2: minimal cookie login. Static SSR form posting to the /login endpoint;
+   antiforgery token is embedded as a hidden field. *@
+
+<div class="row-fluid">
+    <div class="span6 offset3">
+        <div class="well" style="margin-top:80px; padding:24px;">
+            <h3>WebRTC Audio Caller</h3>
+            <p class="text-muted">Sign in to join the call lobby (demo auth — any unique name, no password).</p>
+            <form method="post" action="/account/login">
+                <input type="hidden" name="__RequestVerificationToken" value="@tokenValue" />
+                <label for="username">Display account</label>
+                <input type="text" id="username" name="username" class="form-control"
+                       maxlength="32" required autofocus placeholder="Your account name" />
+                <button type="submit" class="btn btn-primary" style="margin-top:12px;">Sign in</button>
+            </form>
+        </div>
+    </div>
+</div>
+
+@code {
+    private string tokenValue = "";
+
+    protected override void OnInitialized()
+    {
+        var http = HttpAccessor.HttpContext;
+        if (http is not null)
+        {
+            // GetAndStoreTokens also issues the antiforgery cookie; the request
+            // token is posted as the __RequestVerificationToken form field.
+            tokenValue = Antiforgery.GetAndStoreTokens(http).RequestToken!;
+        }
+    }
+}

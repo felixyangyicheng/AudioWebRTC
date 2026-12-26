@@ -1,14 +1,16 @@
 using Microsoft.AspNetCore.SignalR;
 using WowzaSample.Models;
 using WowzaSample.Services;
+using Microsoft.AspNetCore.Authorization;
 
 namespace WowzaSample.Hubs
 {
     /// <summary>
     /// Signaling state machine. All shared state lives in the thread-safe
-    /// <see cref="CallRegistry"/> singleton; this class only validates and
+    /// <see cref="ICallRegistry"/> singleton; this class only validates and
     /// emits client events.
     /// </summary>
+    [Authorize] // S2: only authenticated cookies may join the lobby / relay signals.
     public class WebRTCHub : Hub<IWebRTCHub>
     {
         private readonly ICallRegistry _registry;
