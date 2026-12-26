@@ -11,13 +11,17 @@ internal static partial class AppConfiguration
         // share one consistent view (perf/scale P15). Compound ops in both
         // implementations are atomic.
         var redisConnection = builder.Configuration["SignalR:Redis"];
+        var maxUsers = builder.Configuration.GetValue("Limits:MaxUsers", 500);
+        var maxOffers = builder.Configuration.GetValue("Limits:MaxPendingOffersPerCaller", 3);
         if (!string.IsNullOrWhiteSpace(redisConnection))
         {
-            builder.Services.AddSingleton<ICallRegistry>(_ => new RedisCallRegistry(redisConnection));
+            builder.Services.AddSingleton<ICallRegistry>(_ =>
+                new RedisCallRegistry(redisConnection, maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers));
         }
         else
         {
-            builder.Services.AddSingleton<ICallRegistry, CallRegistry>();
+            builder.Services.AddSingleton<ICallRegistry>(_ =>
+                new CallRegistry(maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers));
         }
 
         // Coalesced updateUserList fan-out (perf P2).

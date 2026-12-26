@@ -76,25 +76,63 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
         PropertyNameCaseInsensitive = true,
     };
 
+    private const string TryAddUserLua = """
+        if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then
+            redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+            return 1
+        end
+        local max = tonumber(ARGV[3])
+        if max > 0 and redis.call('HLEN', KEYS[1]) >= max then
+            return 0
+        end
+        redis.call('HSET', KEYS[1], ARGV[1], ARGV[2])
+        return 1
+        """;
+
+    private const string TryAddOfferLua = """
+        if redis.call('HEXISTS', KEYS[1], ARGV[1]) == 1 then
+            return 1
+        end
+        local max = tonumber(ARGV[3])
+        if max > 0 then
+            local pending = 0
+            for _, k in ipairs(redis.call('HKEYS', KEYS[1])) do
+                if string.sub(k, 1, #ARGV[2]) == ARGV[2] then pending = pending + 1 end
+            end
+            if pending >= max then return 0 end
+        end
+        redis.call('HSET', KEYS[1], ARGV[1], cjson.encode(cjson.decode(ARGV[4])))
+        return 1
+        """;
+
     private readonly ConnectionMultiplexer _mux;
     private readonly IDatabase _db;
     private readonly RedisKey _users;
     private readonly RedisKey _calls;
     private readonly RedisKey _offers;
+    private readonly int _maxUsers;
+    private readonly int _maxOffersPerCaller;
 
-    public RedisCallRegistry(string connectionString, string keyPrefix = "webrtc:")
+    public RedisCallRegistry(string connectionString, string keyPrefix = "webrtc:",
+        int maxUsers = 0, int maxPendingOffersPerCaller = 0)
     {
         _mux = ConnectionMultiplexer.Connect(connectionString);
         _db = _mux.GetDatabase();
         _users = keyPrefix + "users";
         _calls = keyPrefix + "calls";
         _offers = keyPrefix + "offers";
+        _maxUsers = maxUsers;
+        _maxOffersPerCaller = maxPendingOffersPerCaller;
     }
 
     // ── Simple operations map directly to hash commands ──
 
-    public async ValueTask AddUserAsync(User user)
-        => await _db.HashSetAsync(_users, user.ConnectionId, Serialize(user)).ConfigureAwait(false);
+    public async ValueTask<bool> TryAddUserAsync(User user)
+    {
+        var result = await _db.ScriptEvaluateAsync(
+            TryAddUserLua, [_users], [user.ConnectionId, Serialize(user), _maxUsers]).ConfigureAwait(false);
+        return (long)result == 1;
+    }
 
     public async ValueTask RemoveUserAsync(string connectionId)
         => await _db.HashDeleteAsync(_users, connectionId).ConfigureAwait(false);
@@ -127,12 +165,19 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
         return callA.Users.Exists(u => u.ConnectionId == connectionIdB);
     }
 
-    public async ValueTask AddOfferAsync(User caller, User callee)
-        => await _db.HashSetAsync(
-            _offers,
-            OfferField(caller.ConnectionId, callee.ConnectionId),
-            Serialize(new CallOffer { Caller = caller, Callee = callee }),
-            When.NotExists).ConfigureAwait(false);
+    public async ValueTask<bool> TryAddOfferAsync(User caller, User callee)
+    {
+        var result = await _db.ScriptEvaluateAsync(
+            TryAddOfferLua,
+            [_offers],
+            [
+                OfferField(caller.ConnectionId, callee.ConnectionId),
+                $"{caller.ConnectionId}|",
+                _maxOffersPerCaller,
+                Serialize(new CallOffer { Caller = caller, Callee = callee }),
+            ]).ConfigureAwait(false);
+        return (long)result == 1;
+    }
 
     public async ValueTask<int> RemoveOfferAsync(string callerId, string calleeId)
         => await _db.HashDeleteAsync(_offers, OfferField(callerId, calleeId)).ConfigureAwait(false) ? 1 : 0;

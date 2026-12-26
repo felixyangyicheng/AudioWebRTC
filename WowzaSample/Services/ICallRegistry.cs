@@ -15,7 +15,8 @@ namespace WowzaSample.Services;
 /// </summary>
 public interface ICallRegistry
 {
-    ValueTask AddUserAsync(User user);
+    /// <summary>Adds a user unless the lobby cap (S3) is reached; false when rejected.</summary>
+    ValueTask<bool> TryAddUserAsync(User user);
 
     ValueTask RemoveUserAsync(string connectionId);
 
@@ -28,7 +29,8 @@ public interface ICallRegistry
 
     ValueTask<bool> AreInSameCallAsync(string connectionIdA, string connectionIdB);
 
-    ValueTask AddOfferAsync(User caller, User callee);
+    /// <summary>Adds a pending offer unless the caller already has too many (S3); false when rejected.</summary>
+    ValueTask<bool> TryAddOfferAsync(User caller, User callee);
 
     ValueTask<int> RemoveOfferAsync(string callerId, string calleeId);
 

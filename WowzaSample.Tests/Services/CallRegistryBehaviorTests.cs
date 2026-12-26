@@ -15,17 +15,23 @@ public abstract class CallRegistryBehaviorTests
     /// <summary>Returns null to skip the suite (e.g. no Redis available).</summary>
     protected abstract Task<ICallRegistry?> CreateAsync();
 
+    /// <summary>Limited-capacity variant for S3 tests; null = suite not supported/skipped.</summary>
+    protected abstract Task<ICallRegistry?> CreateWithLimitsAsync(int maxUsers, int maxOffersPerCaller);
+
     protected virtual Task CleanupAsync(ICallRegistry registry) => Task.CompletedTask;
 
     private static User U(string name, string id) => new() { Username = name, ConnectionId = id };
 
     private async Task RunAsync(Func<ICallRegistry, Task> body)
+        => await RunCoreAsync(await CreateAsync(), body);
+
+    private async Task RunCoreAsync(ICallRegistry? registry, Func<ICallRegistry, Task> body)
     {
-        var registry = await CreateAsync();
         if (registry is null)
         {
             return; // suite skipped (no backend configured)
         }
+
         try
         {
             await body(registry);
@@ -39,7 +45,7 @@ public abstract class CallRegistryBehaviorTests
     [Fact]
     public Task AddFindRemoveUser() => RunAsync(async r =>
     {
-        await r.AddUserAsync(U("Alice", "a"));
+        Assert.True(await r.TryAddUserAsync(U("Alice", "a")));
         var found = await r.FindUserAsync("a");
         Assert.NotNull(found);
         Assert.Equal("Alice", found.Username);
@@ -93,9 +99,9 @@ public abstract class CallRegistryBehaviorTests
     [Fact]
     public Task Snapshot_SetsInCallFlags() => RunAsync(async r =>
     {
-        await r.AddUserAsync(U("Alice", "a"));
-        await r.AddUserAsync(U("Bob", "b"));
-        await r.AddUserAsync(U("Carol", "c"));
+        Assert.True(await r.TryAddUserAsync(U("Alice", "a")));
+        Assert.True(await r.TryAddUserAsync(U("Bob", "b")));
+        Assert.True(await r.TryAddUserAsync(U("Carol", "c")));
         var alice = (await r.FindUserAsync("a"))!;
         var carol = (await r.FindUserAsync("c"))!;
         Assert.True(await r.TryStartCallAsync(alice, carol));
@@ -115,9 +121,9 @@ public abstract class CallRegistryBehaviorTests
         var bob = U("Bob", "b");
         var carol = U("Carol", "c");
 
-        await r.AddOfferAsync(alice, bob);
-        await r.AddOfferAsync(alice, carol);
-        await r.AddOfferAsync(bob, carol);
+        Assert.True(await r.TryAddOfferAsync(alice, bob));
+        Assert.True(await r.TryAddOfferAsync(alice, carol));
+        Assert.True(await r.TryAddOfferAsync(bob, carol));
 
         Assert.Equal(1, await r.RemoveOfferAsync("a", "b"));   // targeted pair
         Assert.Equal(0, await r.RemoveOfferAsync("a", "b"));   // already gone
@@ -135,16 +141,52 @@ public abstract class CallRegistryBehaviorTests
         var alice = U("Alice", "a");
         var bob = U("Bob", "b");
 
-        await r.AddOfferAsync(alice, bob);
-        await r.AddOfferAsync(alice, bob); // same pair twice
+        Assert.True(await r.TryAddOfferAsync(alice, bob));
+        Assert.True(await r.TryAddOfferAsync(alice, bob)); // same pair twice (still "added")
 
         Assert.Single(await r.SnapshotOffersAsync());
     });
+
+    // ── S3 capacity guards ──
+
+    [Fact]
+    public async Task UserCapacityLimit_RejectsExtraUsers()
+    {
+        var r = await CreateWithLimitsAsync(2, 0);
+        if (r is null) return;
+        try
+        {
+            Assert.True(await r.TryAddUserAsync(U("Alice", "a")));
+            Assert.True(await r.TryAddUserAsync(U("Bob", "b")));
+            Assert.False(await r.TryAddUserAsync(U("Carol", "c"))); // over cap
+            Assert.True(await r.TryAddUserAsync(U("Alice2", "a")));  // same connection refreshes
+        }
+        finally { await CleanupAsync(r); }
+    }
+
+    [Fact]
+    public async Task OfferCapacityLimit_RejectsFourthPendingCall()
+    {
+        var r = await CreateWithLimitsAsync(0, 2);
+        if (r is null) return;
+        try
+        {
+            var alice = U("Alice", "a");
+            Assert.True(await r.TryAddOfferAsync(alice, U("Bob", "b")));
+            Assert.True(await r.TryAddOfferAsync(alice, U("Carol", "c")));
+            Assert.False(await r.TryAddOfferAsync(alice, U("Dave", "d"))); // over cap
+            Assert.True(await r.TryAddOfferAsync(U("Zoe", "z"), U("Dave", "d"))); // other caller unaffected
+        }
+        finally { await CleanupAsync(r); }
+    }
 }
 
 public sealed class InMemoryCallRegistryBehaviorTests : CallRegistryBehaviorTests
 {
     protected override Task<ICallRegistry?> CreateAsync() => Task.FromResult<ICallRegistry?>(new CallRegistry());
+
+    protected override Task<ICallRegistry?> CreateWithLimitsAsync(int maxUsers, int maxOffersPerCaller)
+        => Task.FromResult<ICallRegistry?>(new CallRegistry(maxUsers, maxOffersPerCaller));
 }
 
 /// <summary>
@@ -165,6 +207,17 @@ public sealed class RedisCallRegistryBehaviorTests : CallRegistryBehaviorTests
         }
 
         return Task.FromResult<ICallRegistry?>(new RedisCallRegistry(Connection, _prefix));
+    }
+
+    protected override Task<ICallRegistry?> CreateWithLimitsAsync(int maxUsers, int maxOffersPerCaller)
+    {
+        if (Connection is null)
+        {
+            return Task.FromResult<ICallRegistry?>(null);
+        }
+
+        return Task.FromResult<ICallRegistry?>(
+            new RedisCallRegistry(Connection, $"{_prefix}limits{Guid.NewGuid():N}:", maxUsers, maxOffersPerCaller));
     }
 
     protected override async Task CleanupAsync(ICallRegistry registry)

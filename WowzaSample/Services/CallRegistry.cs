@@ -25,11 +25,29 @@ public sealed class CallRegistry : ICallRegistry
     private readonly List<CallOffer> _offers = [];
     private readonly Dictionary<string, UserCall> _callIndex = new(); // key: member ConnectionId
 
-    public void AddUser(User user)
+    // S3: 0 = unlimited. Guards demo deployments against unbounded growth.
+    private readonly int _maxUsers;
+    private readonly int _maxOffersPerCaller;
+
+    public CallRegistry(int maxUsers = 0, int maxPendingOffersPerCaller = 0)
+    {
+        _maxUsers = maxUsers;
+        _maxOffersPerCaller = maxPendingOffersPerCaller;
+    }
+
+    public void AddUser(User user) => TryAddUser(user);
+
+    public bool TryAddUser(User user)
     {
         lock (_gate)
         {
+            if (_maxUsers > 0 && !_users.ContainsKey(user.ConnectionId) && _users.Count >= _maxUsers)
+            {
+                return false;
+            }
+
             _users[user.ConnectionId] = user;
+            return true;
         }
     }
 
@@ -85,7 +103,9 @@ public sealed class CallRegistry : ICallRegistry
         }
     }
 
-    public void AddOffer(User caller, User callee)
+    public void AddOffer(User caller, User callee) => TryAddOffer(caller, callee);
+
+    public bool TryAddOffer(User caller, User callee)
     {
         lock (_gate)
         {
@@ -95,10 +115,17 @@ public sealed class CallRegistry : ICallRegistry
                     o.Caller.ConnectionId == caller.ConnectionId &&
                     o.Callee.ConnectionId == callee.ConnectionId))
             {
-                return;
+                return true;
+            }
+
+            if (_maxOffersPerCaller > 0 &&
+                _offers.Count(o => o.Caller.ConnectionId == caller.ConnectionId) >= _maxOffersPerCaller)
+            {
+                return false;
             }
 
             _offers.Add(new CallOffer { Caller = caller, Callee = callee });
+            return true;
         }
     }
 
@@ -201,13 +228,13 @@ public sealed class CallRegistry : ICallRegistry
     // implementations exist so hub/broadcaster can program against the async
     // distributed contract (RedisCallRegistry) without two code paths.
 
-    ValueTask ICallRegistry.AddUserAsync(User user) { AddUser(user); return default; }
+    ValueTask<bool> ICallRegistry.TryAddUserAsync(User user) => new(TryAddUser(user));
     ValueTask ICallRegistry.RemoveUserAsync(string connectionId) { RemoveUser(connectionId); return default; }
     ValueTask<User?> ICallRegistry.FindUserAsync(string connectionId) => new ValueTask<User?>(FindUser(connectionId));
     ValueTask<List<User>> ICallRegistry.GetUserListSnapshotAsync() => new(GetUserListSnapshot());
     ValueTask<bool> ICallRegistry.IsInCallAsync(string connectionId) => new(IsInCall(connectionId));
     ValueTask<bool> ICallRegistry.AreInSameCallAsync(string connectionIdA, string connectionIdB) => new(AreInSameCall(connectionIdA, connectionIdB));
-    ValueTask ICallRegistry.AddOfferAsync(User caller, User callee) { AddOffer(caller, callee); return default; }
+    ValueTask<bool> ICallRegistry.TryAddOfferAsync(User caller, User callee) => new(TryAddOffer(caller, callee));
     ValueTask<int> ICallRegistry.RemoveOfferAsync(string callerId, string calleeId) => new(RemoveOffer(callerId, calleeId));
     ValueTask<int> ICallRegistry.RemoveOffersByCallerAsync(string callerId) => new(RemoveOffersByCaller(callerId));
     ValueTask<bool> ICallRegistry.TryStartCallAsync(User userA, User userB) => new(TryStartCall(userA, userB));

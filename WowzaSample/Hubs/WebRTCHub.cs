@@ -25,11 +25,20 @@ namespace WowzaSample.Hubs
         public async Task Join(string username)
         {
             // Add the new user
-            await _registry.AddUserAsync(new User
+            var joined = await _registry.TryAddUserAsync(new User
             {
                 Username = username,
                 ConnectionId = Context.ConnectionId
             });
+
+            if (!joined)
+            {
+                // S3: lobby capacity reached — reject politely.
+                await Clients.Caller.callDeclined(
+                    new User { Username = username, ConnectionId = Context.ConnectionId },
+                    "The lobby is full. Please try again later.");
+                return;
+            }
 
             // Send down the new list to all clients
             SendUserListUpdate();
@@ -75,7 +84,11 @@ namespace WowzaSample.Hubs
                 await Clients.Client(targetConnectionId).incomingCall(callingUser);
 
                 // Create an offer
-                await _registry.AddOfferAsync(callingUser, targetUser);
+                if (!await _registry.TryAddOfferAsync(callingUser, targetUser))
+                {
+                    // S3: caller has too many unanswered calls outstanding.
+                    await Clients.Caller.callDeclined(targetUser, "You have too many pending calls — hang up first.");
+                }
             }
         }
 
