@@ -5,9 +5,11 @@
 @rendermode @(new InteractiveWebAssemblyRenderMode(prerender: false))
 @using WowzaSample.Models
 @using WowzaSample.Services
+@using System.Text.Json
 @implements IAsyncDisposable
 @inject NavigationManager Nav
 @inject CallSession Session
+@inject IJSRuntime JS
 
 @* ═══════════════════════════ Dialogs ═══════════════════════════ *@
 <UserNamePrompt Visible="_showNamePrompt" OnSubmit="OnNameSubmitted" />
@@ -133,6 +135,24 @@
                 </ul>
             </div>
         }
+
+        @* N7: chat history persisted in this browser (localStorage). *@
+        @if (_chatHistory.Count > 0)
+        {
+            <div class="well chat-history">
+                <h5>Chat History <small>(this browser)</small></h5>
+                <div class="chat-log">
+                    @foreach (var line in _chatHistory.TakeLast(30))
+                    {
+                        <div class="chat-message @(line.SenderConnectionId == Session.MyConnectionId ? "mine" : "")">
+                            <strong>@line.SenderName</strong>
+                            <span class="chat-time">@line.AtUtc.ToLocalTime().ToString("HH:mm")</span>
+                            <div class="chat-body">@line.Text</div>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
     </div>
 
     <div class="span9">
@@ -219,12 +239,47 @@
 
     protected override void OnInitialized()
     {
-        Session.Changed += OnSessionChanged;
+        _onChanged = () => _ = OnSessionChangedAsync();
+        Session.Changed += _onChanged;
         Session.IncomingCallReceived += OnIncomingCallReceived;
     }
 
+    private Action? _onChanged;
+
     // Session may notify from background threads (call timer, JS callbacks).
-    private void OnSessionChanged() => InvokeAsync(StateHasChanged);
+    private async Task OnSessionChangedAsync()
+    {
+        // N7: persist the transcript whenever it grows.
+        if (Session.Chat.Count != _persistedChatCount)
+        {
+            await PersistChatAsync();
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    // N7: chat is persisted to browser localStorage (the hub never sees chat
+    // payloads), keyed by display name and restored on next join.
+    private List<ChatLine> _chatHistory = [];
+    private int _persistedChatCount;
+    private string? _myDisplayName;
+
+    private async Task PersistChatAsync()
+    {
+        if (_myDisplayName is null)
+        {
+            return;
+        }
+
+        var json = JsonSerializer.Serialize(Session.Chat.TakeLast(200));
+        try
+        {
+            await JS.InvokeVoidAsync("chatStore.save", _myDisplayName, json);
+            _persistedChatCount = Session.Chat.Count;
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
+    }
 
     private void OnIncomingCallReceived(User caller)
     {
@@ -241,8 +296,23 @@
         if (string.IsNullOrWhiteSpace(username))
             username = "User " + Random.Shared.Next(1000, 9999);
 
+        username = username.Trim();
+        _myDisplayName = username;
+
         var hubUrl = Nav.ToAbsoluteUri("/Hubs/WebRTCHub").AbsoluteUri;
-        await Session.StartAsync(hubUrl, username.Trim());
+        await Session.StartAsync(hubUrl, username);
+
+        // N7: restore the locally persisted transcript for this display name.
+        try
+        {
+            var json = await JS.InvokeAsync<string>("chatStore.load", username);
+            if (!string.IsNullOrWhiteSpace(json))
+            {
+                _chatHistory = JsonSerializer.Deserialize<List<ChatLine>>(json) ?? [];
+            }
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
 
         // Allow retry when the handshake failed.
         if (Session.Transport == TransportState.Disconnected)
@@ -266,7 +336,10 @@
     {
         // The scoped CallSession outlives this component (circuit lifetime);
         // only detach the render handlers. DI disposes the session itself.
-        Session.Changed -= OnSessionChanged;
+        if (_onChanged is not null)
+        {
+            Session.Changed -= _onChanged;
+        }
         Session.IncomingCallReceived -= OnIncomingCallReceived;
         return ValueTask.CompletedTask;
     }

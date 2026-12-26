@@ -25,6 +25,23 @@ const state = {
     chatQueue: {},
 };
 
+// N7: chat transcript persistence (browser localStorage, keyed by display name).
+// The hub never sees chat payloads (P2P), so the browser is the archive.
+window.chatStore = {
+    save(account, json) {
+        try {
+            localStorage.setItem("webrtc-chat-" + account, json);
+        } catch (e) { /* storage unavailable (private mode / quota) */ }
+    },
+    load(account) {
+        try {
+            return localStorage.getItem("webrtc-chat-" + account) || "[]";
+        } catch (e) {
+            return "[]";
+        }
+    },
+};
+
 function bindChatChannel(partnerId, channel) {
     state.channels[partnerId] = channel;
     // Debug surface for E2E diagnostics.
