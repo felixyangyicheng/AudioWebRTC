@@ -92,12 +92,12 @@ namespace WowzaSample.Hubs
                 await Clients.Client(targetConnectionId).incomingCall(callingUser);
 
                 // Create an offer
-            if (!await _registry.TryAddOfferAsync(callingUser, targetUser))
-            {
-                // S3: caller has too many unanswered calls outstanding.
-                _logger.LogInformation("CallUser rejected (pending cap): {ConnectionId} -> {Target}", Context.ConnectionId, targetConnectionId);
-                await Clients.Caller.callDeclined(targetUser, "You have too many pending calls — hang up first.");
-            }
+                if (!await _registry.TryAddOfferAsync(callingUser, targetUser))
+                {
+                    // S3: caller has too many unanswered calls outstanding.
+                    _logger.LogInformation("CallUser rejected (pending cap): {ConnectionId} -> {Target}", Context.ConnectionId, targetConnectionId);
+                    await Clients.Caller.callDeclined(targetUser, "You have too many pending calls — hang up first.");
+                }
             }
         }
 
