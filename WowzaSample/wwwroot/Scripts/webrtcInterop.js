@@ -11,6 +11,10 @@ const state = {
     dotNetRef: null,
     ringtoneStop: null,
     audioCtx: null,
+    // R1: remote ICE candidates arriving before the RTCPeerConnection exists
+    // (a real trickle race) are queued here and flushed on creation, instead
+    // of being silently dropped.
+    pendingCandidates: {},
 };
 
 // Peer connection config — TURN from server-rendered appConfig, STUN defaults.
@@ -186,6 +190,21 @@ export function createPeerConnection(partnerId) {
     const pc = new RTCPeerConnection(peerConfig());
     state.connections[partnerId] = pc;
 
+    // R1: flush candidates that arrived before this connection existed.
+    const queued = state.pendingCandidates[partnerId];
+    if (queued) {
+        delete state.pendingCandidates[partnerId];
+        queued.forEach((json) => {
+            try {
+                pc.addIceCandidate(new RTCIceCandidate(JSON.parse(json)))
+                    .catch((err) => console.error("WebRTC: queued candidate failed", err));
+            } catch (e) {
+                console.error("WebRTC: bad queued candidate", e);
+            }
+        });
+        console.log("WebRTC: flushed " + queued.length + " queued ICE candidate(s) for " + partnerId);
+    }
+
     if (state.localStream) {
         state.localStream.getTracks().forEach((track) => {
             pc.addTrack(track, state.localStream);
@@ -267,7 +286,12 @@ export async function setRemoteDescription(partnerId, sdpJson) {
 export function addIceCandidate(partnerId, candidateJson) {
     const pc = state.connections[partnerId];
     if (!pc) {
-        console.warn("WebRTC: No connection for " + partnerId + ", skipping ICE candidate");
+        // R1: queue instead of dropping when the connection is not up yet.
+        if (candidateJson) {
+            const queue = state.pendingCandidates[partnerId] || (state.pendingCandidates[partnerId] = []);
+            queue.push(candidateJson);
+            console.log("WebRTC: queued ICE candidate for " + partnerId + " (connection not ready)");
+        }
         return;
     }
 
@@ -289,6 +313,7 @@ export function closeConnection(partnerId) {
         delete state.connections[partnerId];
         console.log("WebRTC: Closed connection for " + partnerId);
     }
+    delete state.pendingCandidates[partnerId];
 
     const audio = document.querySelector(".audio.partner");
     if (audio) {
