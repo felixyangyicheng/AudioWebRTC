@@ -267,3 +267,17 @@ Startup/Startup.Endpoints.cs  ← MapAppEndpoints  /Hubs/WebRTCHub + Razor compo
 | E4 | `WebRTCHub` | Join/Disconnect Debug、容量拒绝 Information 结构化日志 |
 | A1/A2/A3 | Client dialogs + Home + MainLayout | role=dialog/aria-modal、Esc 拒接、列表项真 button、shell 显示登录账号 |
 | W1/W2 | `site-bootstrap.css` / favicon | Bootstrap3 138 KB→5.1 KB 手制子集；favicon 32 KB→618 B；Site.css 死规则清理 |
+
+## 11. 第二轮加固（T 系列，2026-12-26）
+
+| # | 位置 | 内容 |
+|---|---|---|
+| T1 | `WowzaSample.Tests.E2E` | **Playwright 双浏览器 E2E**（假麦克风，登录→拨号→振铃→接听→计时→挂断，零 pageerror）。顺带揪出并修复 3 个真实 bug：skipNegotiation 下 connectionId 丢失（Join 改为服务端返回）、`getParameters` 同步 API 误用、**双 offer 碰撞**——SDP 协商整体切换为 perfect negotiation（polite/impolite + rollback，`OnLocalDescription` 中继） |
+| T2 | bridge / Login | cookie 过期时冷重连识别 401/403 → 停止退避并跳 `/login?expired=1` |
+| T3 | `RedisCallRegistry` | 全部 `KEYS` → 索引 SET + 读时自愈；offer 上限的 live-check 修正为真实前缀 |
+| T5 | `Startup.Auth/Pipeline` | `/account/login` 限流 10/min、logout antiforgery、`/health` |
+| T6 | `Startup.Pipeline` | CSP 头（wasm-unsafe-eval 等，E2E 验证无违规） |
+| T7 | `HomeTests`（bUnit） | client Home 流程回归（prompt→connect→列表渲染→aria-label 拨号→来电对话框） |
+| T8 | CI + dotnet format | `--verify-no-changes` 风格闸门 |
+
+SDP 协商现遵循 **perfect negotiation**：bridge 在 `onnegotiationneeded` 里生成 offer/answer 经 `OnLocalDescription` 交 .NET 走 hub 中继；碰撞时仅 polite 端（应答者）回滚。信令帧格式：SDP = `{type,sdp}` 本体，ICE = `{candidate:…|null}`。

@@ -45,6 +45,15 @@ jobs:
       - name: Test
         run: dotnet test -c Release --no-build --nologo
 
+      # T1: browser E2E (unit suites leave it opt-in; CI runs it for real).
+      - name: Install Playwright browsers
+        run: pwsh WowzaSample.Tests.E2E/bin/Release/net11.0/playwright.ps1 install chromium --with-deps
+
+      - name: E2E call flow
+        env:
+          E2E_ENABLED: "1"
+        run: dotnet test WowzaSample.Tests.E2E -c Release --no-build --nologo
+
       - name: Publish
         run: dotnet publish WowzaSample -c Release --no-build --nologo -o artifact
 

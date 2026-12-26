@@ -82,6 +82,13 @@ Open two browser tabs at `https://localhost:5001`, sign in with two different ac
 dotnet test
 ```
 
+Three layers: hub/session/registry **unit tests** + **bUnit** component tests (`dotnet test`, always on), an optional **Redis-backed registry suite** (set `WEBRTC_REDIS_CONNECTION`), and a **Playwright browser E2E** of the whole call flow (`WowzaSample.Tests.E2E`, opt-in):
+```bash
+pwsh WowzaSample.Tests.E2E/bin/Debug/net11.0/playwright.ps1 install chromium
+E2E_ENABLED=1 dotnet test WowzaSample.Tests.E2E
+```
+CI (`.github/workflows/ci.yml`) runs all of them, plus `dotnet format` gating and an app-boot smoke test.
+
 ## Key Features
 
 - **Audio-only** one-to-one calls via WebRTC
