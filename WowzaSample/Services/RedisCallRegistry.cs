@@ -188,7 +188,9 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
 
     public RedisCallRegistry(
         string connectionString,
-        string keyPrefix = "webrtc:",
+        // N3: the hash tag keeps every related key on ONE cluster slot, so the
+        // multi-key Lua scripts remain CROSSSLOT-safe on Redis Cluster.
+        string keyPrefix = "{webrtc}",
         int maxUsers = 0,
         int maxPendingOffersPerCaller = 0,
         TimeSpan? presenceTtl = null)

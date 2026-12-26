@@ -269,7 +269,8 @@ public sealed class InMemoryCallRegistryBehaviorTests : CallRegistryBehaviorTest
 public sealed class RedisCallRegistryBehaviorTests : CallRegistryBehaviorTests
 {
     private static readonly string? Connection = Environment.GetEnvironmentVariable("WEBRTC_REDIS_CONNECTION");
-    private readonly string _prefix = $"webrtctest:{Guid.NewGuid():N}:";
+    // N3: single hash tag → all keys of this run land on one cluster slot.
+    private readonly string _prefix = $"{{wtest{Guid.NewGuid():N}}}";
 
     protected override Task<ICallRegistry?> CreateAsync()
     {
