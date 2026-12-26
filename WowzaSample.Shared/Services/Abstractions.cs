@@ -36,6 +36,10 @@ public interface IMediaBridge : IAsyncDisposable
 {
     event Func<string, string?, Task>? OnIceCandidate;
 
+    /// <summary>Raised when a peer connection changes state (R2):
+    /// "new|connecting|connected|disconnected|failed|closed".</summary>
+    event Func<string, string, Task>? OnPeerState;
+
     Task InitializeAsync();
     Task<string> GetUserMediaAsync();
     Task PlayRingtoneAsync();

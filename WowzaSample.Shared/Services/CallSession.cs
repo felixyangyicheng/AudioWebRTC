@@ -28,12 +28,17 @@ public sealed class CallSession : IAsyncDisposable
 
     private User? _incomingCaller;
     private bool _wired;
+    private CancellationTokenSource? _ringCts;
+    private readonly TimeSpan _ringTimeout;
 
-    public CallSession(IMediaBridge media, ISignaling signaling, ToastService toast)
+    public CallSession(IMediaBridge media, ISignaling signaling, ToastService toast,
+        TimeSpan? ringTimeout = null)
     {
         _media = media;
         _signaling = signaling;
         _toast = toast;
+        // R3: an unanswered CallUser auto-recovers to idle after this long.
+        _ringTimeout = ringTimeout ?? TimeSpan.FromSeconds(30);
     }
 
     // ── Observable state ──
@@ -114,6 +119,7 @@ public sealed class CallSession : IAsyncDisposable
         Notify();
 
         await _signaling.CallUserAsync(user.ConnectionId);
+        StartRingTimeout();
     }
 
     /// <summary>Accept the pending incoming call and start the SDP exchange as answerer.</summary>
@@ -136,6 +142,7 @@ public sealed class CallSession : IAsyncDisposable
         await _signaling.AnswerCallAsync(true, caller.ConnectionId);
         await StartPeerAndOfferAsync(caller.ConnectionId);
         CallStartUtc = DateTime.UtcNow;
+        CancelRingTimeout();
     }
 
     public async Task DeclineIncomingAsync()
@@ -198,6 +205,35 @@ public sealed class CallSession : IAsyncDisposable
             });
             await _signaling.SendSignalAsync(payload, partnerId);
         };
+
+        _media.OnPeerState += OnPeerStateAsync;
+    }
+
+    // R2: the media plane (WebRTC) is the ground truth for a live call —
+    // when the peer connection dies, tear the call down instead of leaving
+    // the UI stuck on "In Call".
+    private async Task OnPeerStateAsync(string partnerId, string state)
+    {
+        switch (state)
+        {
+            case "connected":
+                if (Phase == CallPhase.InCall && Partner?.ConnectionId == partnerId)
+                {
+                    RtcConnected = true;
+                    Notify();
+                }
+                break;
+
+            case "failed":
+            case "disconnected":
+            case "closed":
+                if (Phase == CallPhase.InCall && Partner?.ConnectionId == partnerId)
+                {
+                    _toast.ShowWarning($"Call to {Partner!.Username} was lost ({state}).");
+                    await HangUpAsync();
+                }
+                break;
+        }
     }
 
     private async Task OnIncomingCallAsync(User caller)
@@ -217,10 +253,12 @@ public sealed class CallSession : IAsyncDisposable
 
         await StartPeerAndOfferAsync(acceptingUser.ConnectionId);
         CallStartUtc = DateTime.UtcNow;
+        CancelRingTimeout();
     }
 
     private async Task OnCallDeclinedAsync(User decliningUser, string reason)
     {
+        CancelRingTimeout();
         ResetCallState();
         Notify();
         _toast.ShowWarning(reason);
@@ -231,6 +269,7 @@ public sealed class CallSession : IAsyncDisposable
 
     private async Task OnCallEndedAsync(User user, string reason)
     {
+        CancelRingTimeout();
         ResetCallState();
         Notify();
 
@@ -310,6 +349,37 @@ public sealed class CallSession : IAsyncDisposable
         CallStartUtc = null;
     }
 
+    private void StartRingTimeout()
+    {
+        CancelRingTimeout();
+        _ringCts = new CancellationTokenSource();
+        _ = RunRingTimeoutAsync(_ringCts.Token);
+    }
+
+    private void CancelRingTimeout()
+    {
+        _ringCts?.Cancel();
+        _ringCts?.Dispose();
+        _ringCts = null;
+    }
+
+    private async Task RunRingTimeoutAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(_ringTimeout, ct);
+            if (Phase == CallPhase.Calling)
+            {
+                _toast.ShowWarning($"{Partner?.Username} did not answer.");
+                await HangUpAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Answered / declined / ended in time.
+        }
+    }
+
     private void SetTransport(TransportState state, string message)
     {
         Transport = state;
@@ -321,6 +391,7 @@ public sealed class CallSession : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        CancelRingTimeout();
         await _media.StopRingtoneAsync();
     }
 }

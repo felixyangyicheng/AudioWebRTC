@@ -24,6 +24,17 @@ public class CallSessionTests
         return (session, media, signaling, toasts);
     }
 
+    private static (CallSession Session, FakeMedia Media, FakeSignaling Signaling, List<ToastMessage> Toasts)
+        CreateSession(TimeSpan ringTimeout)
+    {
+        var media = new FakeMedia();
+        var signaling = new FakeSignaling { MyConnectionId = MyId };
+        var toast = new ToastService();
+        var toasts = new List<ToastMessage>();
+        toast.OnToastAdded += t => toasts.Add(t);
+        var session = new CallSession(media, signaling, toast, ringTimeout);
+        return (session, media, signaling, toasts);
+    }
     private static User Peer() => new() { Username = "Bob", ConnectionId = PeerId };
 
     /// <summary>Extracts the payload recorded by <see cref="FakeSignaling.SendSignalAsync"/> (format signal:&lt;payload&gt;:&lt;target&gt;).</summary>
@@ -310,6 +321,81 @@ public class CallSessionTests
     // ────────────────────────── Transport resilience ──────────────────────────
 
     [Fact]
+    public async Task PeerConnectionFailed_TearsCallDown()
+    {
+        var (session, media, signaling, toasts) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+            Assert.Equal(CallPhase.InCall, session.Phase);
+
+            await media.RaisePeerState(PeerId, "connected");
+            Assert.True(session.RtcConnected);
+
+            await media.RaisePeerState(PeerId, "failed");
+
+            Assert.Equal(CallPhase.Idle, session.Phase);
+            Assert.False(session.RtcConnected);
+            Assert.Contains("hangup", signaling.Calls);
+            Assert.Contains(toasts, t => t.Type == ToastType.Warning && t.Text.Contains("failed"));
+        }
+    }
+
+    [Fact]
+    public async Task PeerState_IgnoredWhenNotInCallWithThatPartner()
+    {
+        var (session, media, signaling, toasts) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer()); // Calling, not InCall yet
+
+            await media.RaisePeerState("some-other", "failed");
+            await media.RaisePeerState(PeerId, "failed");
+
+            Assert.Equal(CallPhase.Calling, session.Phase); // still ringing
+            Assert.DoesNotContain("hangup", signaling.Calls);
+        }
+    }
+
+    [Fact]
+    public async Task RingTimeout_NoAnswer_AutoHangsUpAndWarns()
+    {
+        var (session, _, signaling, toasts) = CreateSession(TimeSpan.FromMilliseconds(30));
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            Assert.Equal(CallPhase.Calling, session.Phase);
+
+            await Task.Delay(200); // ring timeout fires
+
+            Assert.Equal(CallPhase.Idle, session.Phase);
+            Assert.Contains("hangup", signaling.Calls);
+            Assert.Contains(toasts, t => t.Type == ToastType.Warning && t.Text.Contains("did not answer"));
+        }
+    }
+
+    [Fact]
+    public async Task RingTimeout_CancelledWhenAnswered()
+    {
+        var (session, _, signaling, _) = CreateSession(TimeSpan.FromMilliseconds(400));
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await Task.Delay(700); // past the ring timeout
+
+            Assert.Equal(CallPhase.InCall, session.Phase);
+            Assert.DoesNotContain("hangup", signaling.Calls);
+        }
+    }
+
+    [Fact]
     public async Task OnReconnected_RejoinsHubAndRestoresConnected()
     {
         var (session, _, signaling, toasts) = CreateSession();
@@ -356,6 +442,7 @@ public class CallSessionTests
         public string AnswerJson { get; } = """{"type":"answer","sdp":"v=0-answer"}""";
 
         public event Func<string, string?, Task>? OnIceCandidate;
+        public event Func<string, string, Task>? OnPeerState;
 
         public Task InitializeAsync() { Calls.Add("init"); return Task.CompletedTask; }
 
@@ -379,6 +466,9 @@ public class CallSessionTests
 
         public Task RaiseIce(string partnerId, string? json)
             => OnIceCandidate?.Invoke(partnerId, json) ?? Task.CompletedTask;
+
+        public Task RaisePeerState(string partnerId, string state)
+            => OnPeerState?.Invoke(partnerId, state) ?? Task.CompletedTask;
 
         public ValueTask DisposeAsync() { Calls.Add("dispose-media"); return ValueTask.CompletedTask; }
     }

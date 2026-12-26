@@ -19,6 +19,9 @@ public class WebRTCService : IMediaBridge
     /// <summary>Fires when a new ICE candidate is available for a partner.</summary>
     public event Func<string, string?, Task>? OnIceCandidate;
 
+    /// <summary>Fires when a peer connection changes its connection state (R2).</summary>
+    public event Func<string, string, Task>? OnPeerState;
+
     public WebRTCService(IJSRuntime js)
     {
         _js = js;
@@ -143,6 +146,14 @@ public class WebRTCService : IMediaBridge
     {
         if (OnIceCandidate != null)
             await OnIceCandidate.Invoke(partnerId, candidateJson);
+    }
+
+    /// <summary>Called by JS on RTCPeerConnection.connectionstatechange (R2).</summary>
+    [JSInvokable("OnPeerState")]
+    public async Task OnPeerStateFromJS(string partnerId, string state)
+    {
+        if (OnPeerState != null)
+            await OnPeerState.Invoke(partnerId, state);
     }
 
     // ── Helpers ──

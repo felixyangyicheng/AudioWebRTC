@@ -241,18 +241,26 @@ export function createPeerConnection(partnerId) {
         }
     };
 
-    // Remote track → attach to audio element
-    pc.ontrack = (evt) => {
-        console.log("WebRTC: Remote track received");
-        const audio = document.querySelector(".audio.partner");
-        if (audio) {
-            audio.srcObject = evt.streams[0];
-            console.log("WebRTC: Attached remote stream to audio element");
-        }
-    };
+        // Remote track → attach to audio element
+        pc.ontrack = (evt) => {
+            console.log("WebRTC: Remote track received");
+            const audio = document.querySelector(".audio.partner");
+            if (audio) {
+                audio.srcObject = evt.streams[0];
+                console.log("WebRTC: Attached remote stream to audio element");
+            }
+        };
 
-    console.log("WebRTC: Created peer connection for " + partnerId);
-}
+        // R2: report peer connection state changes (.NET decides on failure).
+        pc.onconnectionstatechange = () => {
+            console.log("WebRTC: connection state for " + partnerId + ": " + pc.connectionState);
+            if (state.dotNetRef) {
+                state.dotNetRef.invokeMethodAsync("OnPeerState", partnerId, pc.connectionState);
+            }
+        };
+
+        console.log("WebRTC: Created peer connection for " + partnerId);
+    }
 
 /** Create an SDP offer */
 export async function createOffer(partnerId) {
