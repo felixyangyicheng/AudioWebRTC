@@ -11,7 +11,9 @@
     @* Perf P13: bootstrap-icons subset (980-byte woff2, 6 glyphs) replaces the
        icomoon font (45 KB + 8 KB css) whose classes were never rendered.
        Bootstrap 3 layout/css is still in use (btn/modal/well/navbar). *@
-    <link href="Content/bootstrap/css/bootstrap.min.css" rel="stylesheet" />
+    @* W1: 138 KB Bootstrap-3 replaced by a hand-rolled subset of just the
+       classes this app renders (~5 KB). *@
+    <link href="Content/site-bootstrap.css" rel="stylesheet" />
     <link href="Content/bootstrap-icons/bootstrap-icons.min.css" rel="stylesheet" />
     <link href="Content/Site.css" rel="stylesheet" />
     <HeadOutlet />
