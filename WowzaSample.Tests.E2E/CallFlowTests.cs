@@ -195,6 +195,10 @@ public class CallFlowTests
                 throw;
             }
 
+            // N6: a quality row with a measured RTT appears once ICE is up.
+            await alice.Locator(".quality-row", new() { HasText = "ms" })
+                .First.WaitForAsync(new() { Timeout = 30_000 });
+
             // W1: Publish to Wowza — unconfigured ingest degrades with an error toast.
             await alice.GetByRole(AriaRole.Button, new() { Name = "Publish to Wowza" }).ClickAsync();
             await alice.Locator(".toast-item.error", new() { HasText = "not configured" })

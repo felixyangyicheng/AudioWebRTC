@@ -19,6 +19,8 @@ const state = {
     initiating: {},
     // C1: per-partner "chat" DataChannels (P2P text, never touches the hub).
     channels: {},
+    // N6: getStats baselines for per-leg quality (RTT/loss/kbps).
+    lastStats: {},
     // Lines sent before the channel reaches "open" are queued and flushed.
     chatQueue: {},
 };
@@ -138,6 +140,24 @@ function makeRemarkable(pc, partnerId, polite) {
             sig: pc.signalingState,
             remote: pc.remoteDescription ? pc.remoteDescription.type : "none",
         };
+
+        // N5: transient ICE failures (network handoff, brief unreachability)
+        // get ONE automatic ICE-restart before .NET is told "failed".
+        // restartIce() marks the pc dirty → onnegotiationneeded re-offers with a
+        // fresh ICE ufrag/pwd (impolite side offers; polite just answers).
+        if (pc.connectionState === "failed") {
+            if (!pc._iceRetried && pc.signalingState !== "closed") {
+                pc._iceRetried = true;
+                console.warn("WebRTC: connection failed for " + partnerId + " — restarting ICE once");
+                try {
+                    pc.restartIce();
+                } catch (e) { /* report below on next failure */ }
+                return; // swallow this first failure
+            }
+        } else if (pc.connectionState === "connected") {
+            pc._iceRetried = false; // recovery resets the one-shot budget
+        }
+
         if (state.dotNetRef) {
             state.dotNetRef.invokeMethodAsync("OnPeerState", partnerId, pc.connectionState);
         }
@@ -386,6 +406,44 @@ export function chatReady(partnerId) {
     return !!ch && ch.readyState === "open";
 }
 
+/** N6: compute per-leg call quality (RTT, packet loss %, receive kbps). */
+export async function peerStats(partnerId) {
+    const pc = state.connections[partnerId];
+    if (!pc) return null;
+
+    const report = await pc.getStats();
+    let rttSec = null;
+    let jitter = 0, lost = 0, received = 0, bytes = 0;
+    report.forEach((s) => {
+        if (s.type === "candidate-pair" && s.state === "succeeded" &&
+            typeof s.currentRoundTripTime === "number") {
+            rttSec = s.currentRoundTripTime;
+        }
+        if (s.type === "inbound-rtp" && s.kind === "audio") {
+            jitter = s.jitter || 0;
+            lost = s.packetsLost || 0;
+            received = s.packetsReceived || 0;
+            bytes = s.bytesReceived || 0;
+        }
+    });
+
+    const now = performance.now();
+    const prev = state.lastStats[partnerId] || {};
+    const dt = (now - (prev.t || now)) / 1000;
+    const kbps = prev.b != null && dt > 0
+        ? ((bytes - prev.b) * 8 / 1000) / dt
+        : (prev.kbps || 0);
+    state.lastStats[partnerId] = { t: now, b: bytes, kbps };
+
+    const lossPct = received + lost > 0 ? (100 * lost) / (received + lost) : 0;
+    return JSON.stringify({
+        rttMs: rttSec == null ? null : Math.round(rttSec * 1000),
+        lossPct: Math.round(lossPct * 10) / 10,
+        kbps: Math.round(kbps),
+        jitterMs: Math.round(jitter * 1000),
+    });
+}
+
 // ── W1: Wowza WHIP ingest (RFC 9477 publish of the local mic stream) ──
 //
 // The stream is pushed sendonly to the ingest endpoint configured in
@@ -541,6 +599,7 @@ export function closeConnection(partnerId) {
     }
     delete state.pendingCandidates[partnerId];
     delete state.channels[partnerId];
+    delete state.lastStats[partnerId];
 
     const audio = document.querySelector('audio[data-partner="' + partnerId + '"]');
     if (audio) {

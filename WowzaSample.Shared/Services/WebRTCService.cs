@@ -194,6 +194,13 @@ public class WebRTCService : IMediaBridge
         return await module.InvokeSafeAsync<bool>("whipActive");
     }
 
+    /// <summary>N6: per-leg quality JSON from the bridge (RTT/loss/kbps).</summary>
+    public async Task<string?> GetPeerStatsJsonAsync(string partnerId)
+    {
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<string>("peerStats", partnerId);
+    }
+
     // ── Helpers ──
 
     private async ValueTask<IJSObjectReference> ModuleAsync()

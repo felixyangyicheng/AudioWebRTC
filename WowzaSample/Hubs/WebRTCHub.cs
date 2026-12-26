@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.SignalR;
 using WowzaSample.Models;
 using WowzaSample.Services;
 using Microsoft.AspNetCore.Authorization;
+using System.Diagnostics.Metrics;
 using Microsoft.Extensions.Logging;
 
 namespace WowzaSample.Hubs
@@ -16,6 +17,14 @@ namespace WowzaSample.Hubs
     {
         private const string UnavailableMessage =
             "Signaling service is temporarily unavailable — please retry.";
+
+        // N6: counters for ops dashboards (dotnet-counters / EventListener / OTel).
+        internal static readonly Meter Meter = new("WowzaWebRTC.Signaling", "1.0");
+        internal static readonly Counter<long> Joins = Meter.CreateCounter<long>("signaling.joins", description: "Lobby joins");
+        internal static readonly Counter<long> CallsStarted = Meter.CreateCounter<long>("signaling.calls.started", description: "Calls established (1:1 accept)");
+        internal static readonly Counter<long> CallsEnded = Meter.CreateCounter<long>("signaling.calls.ended", description: "Calls destroyed");
+        internal static readonly Counter<long> MeshJoins = Meter.CreateCounter<long>("signaling.calls.mesh-joins", description: "Joins into an existing call");
+        internal static readonly Counter<long> Rejections = Meter.CreateCounter<long>("signaling.rejections", description: "Capacity/availability rejections");
 
         private readonly ICallRegistry _registry;
         private readonly IUserListBroadcaster _broadcaster;
@@ -51,12 +60,14 @@ namespace WowzaSample.Hubs
                 {
                     // S3: lobby capacity reached — reject politely.
                     _logger.LogInformation("Join rejected (lobby full): {Username} {ConnectionId}", username, Context.ConnectionId);
+                    Rejections.Add(1);
                     await Clients.Caller.callDeclined(
                         new User { Username = username, ConnectionId = Context.ConnectionId },
                         "The lobby is full. Please try again later.");
                     return Context.ConnectionId;
                 }
 
+                Joins.Add(1);
                 _logger.LogDebug("Join: {Username} {ConnectionId}", username, Context.ConnectionId);
 
                 // D1: the lobby moves via deltas; give THIS client one authoritative
@@ -138,6 +149,7 @@ namespace WowzaSample.Hubs
                     var others = await _registry.JoinCallAsync(callingUser, targetUser.ConnectionId);
                     if (others is not null)
                     {
+                        MeshJoins.Add(1);
                         foreach (var member in others)
                         {
                             await Clients.Client(member.ConnectionId).callJoined(callingUser);
@@ -225,6 +237,8 @@ namespace WowzaSample.Hubs
                 return;
             }
 
+            CallsStarted.Add(1);
+
             // Remove all the other offers for the call initiator, in case they have multiple calls out
             await _registry.RemoveOffersByCallerAsync(targetUser.ConnectionId);
 
@@ -272,6 +286,7 @@ namespace WowzaSample.Hubs
             {
                 var participants = peers.Select(p => p.Username).Append(callingUser.Username).ToList();
                 _cdr.Write(new CallRecord(participants, started, DateTime.UtcNow, endReason));
+                CallsEnded.Add(1);
                 _logger.LogInformation("CDR: {Count}-participant call ended ({Reason}, {Seconds:N0}s)",
                     participants.Count, endReason, (DateTime.UtcNow - started).TotalSeconds);
             }

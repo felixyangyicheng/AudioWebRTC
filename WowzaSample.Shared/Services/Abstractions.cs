@@ -87,4 +87,7 @@ public interface IMediaBridge : IAsyncDisposable
 
     Task WhipStopAsync();
     Task<bool> WhipActiveAsync();
+
+    // N6: per-leg call quality; returns the bridge's stats JSON (or null).
+    Task<string?> GetPeerStatsJsonAsync(string partnerId);
 }

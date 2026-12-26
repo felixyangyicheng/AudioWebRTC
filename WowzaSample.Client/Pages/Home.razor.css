@@ -79,6 +79,9 @@
 
 .partner-lane h4 { margin-bottom: 4px; }
 
+/* N6: per-leg quality rows */
+.quality-row { color: #666; font-size: 12px; }
+
 /* C1: in-call chat panel */
 .chat-panel { margin-top: 12px; }
 

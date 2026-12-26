@@ -64,6 +64,9 @@ public sealed class CallSession : IAsyncDisposable
     public IReadOnlyList<CallSummary> RecentCalls { get; private set; } = [];
     // W1: whether the local mic is being published to Wowza (WHIP).
     public bool PublishingToWowza { get; private set; }
+    // N6: live per-leg quality, refreshed every 5 s while in a call.
+    public IReadOnlyList<PeerQuality> Quality { get; private set; } = [];
+    private CancellationTokenSource? _qualityCts;
     /// <summary>UTC instant the active call started (null when idle). The 1s
     /// duration ticker lives in the CallTimer component so ticking never
     /// re-renders the whole page over the circuit.</summary>
@@ -517,7 +520,63 @@ public sealed class CallSession : IAsyncDisposable
     // ── Helpers ──
 
     private Task StartPeerAsync(string partnerId, bool polite)
-        => _media.CreatePeerConnectionAsync(partnerId, polite);
+    {
+        StartQualityPolling(); // N6: quality sampling runs while any leg exists
+        return _media.CreatePeerConnectionAsync(partnerId, polite);
+    }
+
+    private void StartQualityPolling()
+    {
+        if (_qualityCts is not null)
+        {
+            return;
+        }
+
+        _qualityCts = new CancellationTokenSource();
+        _ = RunQualityPollingAsync(_qualityCts.Token);
+    }
+
+    private void StopQualityPolling()
+    {
+        _qualityCts?.Cancel();
+        _qualityCts?.Dispose();
+        _qualityCts = null;
+    }
+
+    private async Task RunQualityPollingAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
+            while (await timer.WaitForNextTickAsync(ct))
+            {
+                var list = new List<PeerQuality>();
+                foreach (var partner in Partners)
+                {
+                    var json = await _media.GetPeerStatsJsonAsync(partner.ConnectionId);
+                    if (json is null)
+                    {
+                        continue;
+                    }
+
+                    using var doc = JsonDocument.Parse(json);
+                    var root = doc.RootElement;
+                    list.Add(new PeerQuality(
+                        partner.ConnectionId,
+                        root.TryGetProperty("rttMs", out var r) && r.ValueKind == JsonValueKind.Number ? r.GetInt32() : null,
+                        root.TryGetProperty("lossPct", out var l) && l.ValueKind == JsonValueKind.Number ? l.GetDouble() : 0,
+                        root.TryGetProperty("kbps", out var k) && k.ValueKind == JsonValueKind.Number ? k.GetInt32() : 0));
+                }
+
+                Quality = list;
+                Notify();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // polling stopped with the call
+        }
+    }
 
     private void OnTransportLost(string message, TransportState state)
     {
@@ -542,6 +601,8 @@ public sealed class CallSession : IAsyncDisposable
         RtcConnected = false;
         CallStartUtc = null;
         _peerPolite.Clear();
+        Quality = [];
+        StopQualityPolling();
     }
 
     private void StartRingTimeout()
@@ -587,6 +648,7 @@ public sealed class CallSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         CancelRingTimeout();
+        StopQualityPolling();
         await _media.StopRingtoneAsync();
     }
 }

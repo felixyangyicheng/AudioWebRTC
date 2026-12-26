@@ -65,6 +65,15 @@
                         <span class="status-dot @(Session.RtcConnected ? "green" : "yellow")"></span>
                         WebRTC: @(Session.RtcConnected ? "Connected" : "Connecting...")
                     </div>
+                    @* N6: live per-leg quality (RTT / loss / bitrate), 5 s cadence. *@
+                    @foreach (var q in Session.Quality)
+                    {
+                        var name = Session.Partners.FirstOrDefault(p => p.ConnectionId == q.PartnerId)?.Username ?? q.PartnerId;
+                        <div class="status-row quality-row">
+                            <span class="status-dot @(q.RttMs is null or < 150 ? "green" : q.RttMs < 400 ? "yellow" : "red")"></span>
+                            @name: @(q.RttMs is null ? "measuring…" : $"{q.RttMs} ms") · @q.LossPct% loss · @q.Kbps kbps
+                        </div>
+                    }
                 </div>
             </div>
         }
