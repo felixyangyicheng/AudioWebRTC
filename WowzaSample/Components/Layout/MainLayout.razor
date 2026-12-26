@@ -1,5 +1,6 @@
 @inherits LayoutComponentBase
 @inject IHttpContextAccessor HttpAccessor
+@inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
 
 <div class="navbar navbar-inverse navbar-fixed-top">
     <div class="navbar-inner">
@@ -14,6 +15,7 @@
                     @if (Account.Length > 0)
                     {
                         <form method="post" action="/account/logout" style="display:inline; margin-left:10px;">
+                            <input type="hidden" name="__RequestVerificationToken" value="@LogoutToken" />
                             <button type="submit" class="btn btn-mini">Sign out</button>
                         </form>
                     }
@@ -39,4 +41,9 @@
 
 @code {
     private string Account => HttpAccessor.HttpContext?.User.Identity?.Name ?? "";
+
+    // T5: logout is a state-changing POST, so it carries the antiforgery token.
+    private string LogoutToken =>
+        HttpAccessor.HttpContext is { } http
+            ? Antiforgery.GetAndStoreTokens(http).RequestToken! : "";
 }

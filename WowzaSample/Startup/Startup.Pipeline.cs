@@ -27,9 +27,12 @@ internal static partial class AppConfiguration
         // HTML navigation requires an authenticated cookie.
         app.UseAuthentication();
         app.UseAuthorization();
+        app.UseRateLimiter(); // T5
+
         app.UseWhen(
             ctx => !ctx.Request.Path.StartsWithSegments("/login")
                 && !ctx.Request.Path.StartsWithSegments("/account")   // sign-in/out POSTs
+                && !ctx.Request.Path.StartsWithSegments("/health")     // T5 probe
                 && !ctx.Request.Path.StartsWithSegments("/Error")
                 && !ctx.Request.Path.StartsWithSegments("/not-found")
                 && !ctx.Request.Path.StartsWithSegments("/Hubs")

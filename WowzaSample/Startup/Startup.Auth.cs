@@ -1,9 +1,11 @@
 using System.Security.Claims;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.RateLimiting;
 
-/// <summary>S2: cookie authentication for the hub and the interactive app.</summary>
+/// <summary>S2: cookie authentication for the hub and the interactive app (T5: + rate limit, antiforgery on logout, health check).</summary>
 internal static partial class AppConfiguration
 {
     public const string AuthScheme = CookieAuthenticationDefaults.AuthenticationScheme;
@@ -11,6 +13,19 @@ internal static partial class AppConfiguration
     public static WebApplicationBuilder AddAppAuth(this WebApplicationBuilder builder)
     {
         builder.Services.AddHttpContextAccessor();
+        builder.Services.AddHealthChecks(); // T5: /health for LB/probes
+
+        // T5: cap sign-in attempts per client (demo-name guessing / brute force).
+        builder.Services.AddRateLimiter(o =>
+        {
+            o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            o.AddFixedWindowLimiter("login", opt =>
+            {
+                opt.PermitLimit = 10;
+                opt.Window = TimeSpan.FromMinutes(1);
+                opt.QueueLimit = 0;
+            });
+        });
 
         builder.Services
             .AddAuthentication(AuthScheme)
@@ -45,6 +60,8 @@ internal static partial class AppConfiguration
 
     public static WebApplication MapAuthEndpoints(this WebApplication app)
     {
+        app.MapHealthChecks("/health").AllowAnonymous(); // T5
+
         // NOTE: the sign-in/out POST endpoints live under /account/* to avoid
         // an ambiguous match with the /login component route.
         app.MapPost("/account/login", async (HttpContext http) =>
@@ -70,10 +87,17 @@ internal static partial class AppConfiguration
                 new AuthenticationProperties { IsPersistent = true });
 
             return Results.Redirect("/");
-        }).AllowAnonymous();
+        }).AllowAnonymous().RequireRateLimiting("login");
 
         app.MapPost("/account/logout", async (HttpContext http) =>
         {
+            // T5: state-changing POST must carry the antiforgery pair token.
+            var antiforgery = http.RequestServices.GetRequiredService<IAntiforgery>();
+            if (!await antiforgery.IsRequestValidAsync(http))
+            {
+                return Results.Redirect("/");
+            }
+
             await http.SignOutAsync(AuthScheme);
             return Results.Redirect("/login");
         }).AllowAnonymous();
