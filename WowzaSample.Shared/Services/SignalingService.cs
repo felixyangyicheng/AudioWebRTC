@@ -148,6 +148,8 @@ public class SignalingService : ISignaling
     public async Task OnReconnectedFromJS(string connectionId)
     {
         MyConnectionId = connectionId;
+        _started = true; // R4: bridge cold-reconnects after a server restart;
+                         // mark started so disposal stops the live connection.
         if (OnReconnected != null)
             await OnReconnected.Invoke(connectionId);
     }

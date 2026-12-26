@@ -9,6 +9,14 @@
 let connection = null;
 let dotNetRef = null;
 
+// R4: withAutomaticReconnect only covers transient network drops. When the
+// SERVER restarts, onclose fires, the hub state is gone and the tab would
+// sit disconnected forever — reconnect with backoff and re-Join instead.
+const RECONNECT_MAX_ATTEMPTS = 6;
+let restartParams = null;      // { hubUrl, username } captured at start()
+let stopRequested = false;
+let reconnectAttempts = 0;
+
 // Perf P11: the SignalR UMD bundles (~270 KB raw, ~85 KB compressed) are no
 // longer loaded on every page render. They are injected on demand the first
 // time start() runs — i.e. after the user has entered a name and granted mic
@@ -49,6 +57,9 @@ function ensureMessagePack() {
 /** Connect to the hub, wire callbacks and join as username. Resolves to the connection id. */
 export async function start(hubUrl, ref, username) {
     dotNetRef = ref;
+    restartParams = { hubUrl, username };
+    stopRequested = false;
+    reconnectAttempts = 0;
 
     await ensureSignalR();
 
@@ -96,7 +107,10 @@ export async function start(hubUrl, ref, username) {
     connection.onreconnected((connectionId) =>
         dotNetRef.invokeMethodAsync("OnReconnected", connectionId || ""));
     connection.onclose((error) =>
-        dotNetRef.invokeMethodAsync("OnDisconnected", error ? error.message : ""));
+    {
+        dotNetRef.invokeMethodAsync("OnDisconnected", error ? error.message : "");
+        scheduleColdReconnect(); // R4
+    });
 
     await connection.start();
     console.log("Signaling: Connected, joining as " + username);
@@ -109,8 +123,30 @@ export function invoke(methodName, ...args) {
     return connection.invoke(methodName, ...args);
 }
 
+// R4: exponential backoff (1,2,4,8,16,30 s) re-connection after a server
+// restart; success re-Joins (fresh connection id) and notifies .NET through
+// the standard OnReconnected callback so the session re-syncs.
+function scheduleColdReconnect() {
+    if (stopRequested || !restartParams || reconnectAttempts >= RECONNECT_MAX_ATTEMPTS) {
+        return;
+    }
+
+    const attempt = ++reconnectAttempts;
+    const delay = Math.min(30000, 1000 * Math.pow(2, attempt - 1));
+    console.log("Signaling: connection closed, retrying in " + (delay / 1000) + "s (attempt " + attempt + ")");
+
+    setTimeout(() => {
+        if (stopRequested || !restartParams) return;
+        start(restartParams.hubUrl, dotNetRef, restartParams.username)
+            .then((connectionId) =>
+                dotNetRef.invokeMethodAsync("OnReconnected", connectionId || ""))
+            .catch(() => scheduleColdReconnect());
+    }, delay);
+}
+
 /** Stop and disconnect */
 export function stop() {
+    stopRequested = true;
     if (connection) {
         return connection.stop();
     }
