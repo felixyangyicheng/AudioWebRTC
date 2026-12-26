@@ -36,6 +36,8 @@
 .btn-danger:hover:not(:disabled) { background-color: #c9302c; }
 .btn-warning { color: #fff; background-color: #f0ad4e; border-color: #eea236; }
 .btn-warning:hover:not(:disabled) { background-color: #ec971f; }
+.btn-info { color: #fff; background-color: #5bc0de; border-color: #46b8da; }
+.btn-info:hover:not(:disabled) { background-color: #31b0d5; }
 .btn-dark { color: #fff; background-color: #333; border-color: #222; }
 .btn-mini { padding: 1px 6px; font-size: 11px; border-radius: 3px; }
 

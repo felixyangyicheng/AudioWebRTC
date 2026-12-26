@@ -56,6 +56,12 @@
                         @onclick="Session.ToggleWowzaPublishAsync">
                     @(Session.PublishingToWowza ? "Stop Wowza Publish" : "Publish to Wowza")
                 </button>
+
+                @* N10: share my display to every live leg. *@
+                <button class="btn @(Session.Sharing ? "btn-info" : "btn-default")"
+                        @onclick="Session.ToggleShareAsync">
+                    @(Session.Sharing ? "Stop Sharing" : "Share Screen")
+                </button>
             }
         </div>
 
@@ -162,6 +168,8 @@
             {
                 <div class="span6 partner-lane">
                     <h4>@partner.Username</h4>
+                    @* N10: video lane appears when the partner shares (or after my offer lands). *@
+                    <video class="video" data-partner="@partner.ConnectionId" autoplay playsinline controls></video>
                     <audio class="audio" data-partner="@partner.ConnectionId" autoplay controls></audio>
                 </div>
             }

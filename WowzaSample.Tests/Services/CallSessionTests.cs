@@ -590,6 +590,47 @@ public class CallSessionTests
         }
     }
 
+    // ────────────────────────── N10: screen share ──────────────────────────
+
+    [Fact]
+    public async Task ToggleShare_StartsThenStops()
+    {
+        var (session, media, signaling, toasts) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await session.ToggleShareAsync();
+            Assert.True(session.Sharing);
+            Assert.Contains("share:start", media.Calls);
+            Assert.Contains(toasts, t => t.Type == ToastType.Success && t.Text.Contains("Sharing your screen"));
+
+            await session.ToggleShareAsync();
+            Assert.False(session.Sharing);
+            Assert.Contains("share:stop", media.Calls);
+        }
+    }
+
+    [Fact]
+    public async Task ToggleShare_Denied_ReportsErrorAndStaysOff()
+    {
+        var (session, media, signaling, toasts) = CreateSession();
+        media.ShareAllowed = false;
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await session.ToggleShareAsync();
+
+            Assert.False(session.Sharing);
+            Assert.Contains(toasts, t => t.Type == ToastType.Error && t.Text.Contains("cancelled or denied"));
+        }
+    }
+
     [Fact]
     public async Task RingTimeout_NoAnswer_AutoHangsUpAndWarns()
     {

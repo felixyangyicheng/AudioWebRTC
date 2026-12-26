@@ -66,6 +66,8 @@ public sealed class CallSession : IAsyncDisposable
     public string Room { get; private set; } = "Main";
     // W1: whether the local mic is being published to Wowza (WHIP).
     public bool PublishingToWowza { get; private set; }
+    // N10: whether my display is being shared to all live legs.
+    public bool Sharing { get; private set; }
     // N6: live per-leg quality, refreshed every 5 s while in a call.
     public IReadOnlyList<PeerQuality> Quality { get; private set; } = [];
     private CancellationTokenSource? _qualityCts;
@@ -233,6 +235,39 @@ public sealed class CallSession : IAsyncDisposable
                 {
                     PublishingToWowza = true;
                     _toast.ShowSuccess("Publishing to Wowza (WHIP).");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _toast.ShowError(ex.Message);
+        }
+
+        Notify();
+    }
+
+    // ── N10: screen share toggle ──
+
+    public async Task ToggleShareAsync()
+    {
+        try
+        {
+            if (Sharing)
+            {
+                await _media.StopShareAsync();
+                Sharing = false;
+                _toast.ShowInfo("Stopped sharing your screen.");
+            }
+            else
+            {
+                if (await _media.StartShareAsync())
+                {
+                    Sharing = true;
+                    _toast.ShowSuccess("Sharing your screen with everyone in the call.");
+                }
+                else
+                {
+                    _toast.ShowError("Screen share was cancelled or denied.");
                 }
             }
         }

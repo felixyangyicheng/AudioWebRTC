@@ -79,6 +79,9 @@
 
 .partner-lane h4 { margin-bottom: 4px; }
 
+/* N10: remote screen lane (shown by the bridge once a video track arrives) */
+.partner-lane video { width: 100%; max-height: 260px; background: #000; margin-bottom: 6px; display: none; }
+
 /* N6: per-leg quality rows */
 .quality-row { color: #666; font-size: 12px; }
 

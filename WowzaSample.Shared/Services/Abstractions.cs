@@ -91,4 +91,12 @@ public interface IMediaBridge : IAsyncDisposable
 
     // N6: per-leg call quality; returns the bridge's stats JSON (or null).
     Task<string?> GetPeerStatsJsonAsync(string partnerId);
+
+    // ── N10: screen sharing ──
+
+    /// <summary>Start getDisplayMedia sharing across all live legs; false when denied.</summary>
+    Task<bool> StartShareAsync();
+
+    Task StopShareAsync();
+    Task<bool> IsSharingAsync();
 }

@@ -41,6 +41,12 @@ internal sealed class FakeMedia : IMediaBridge
     public string? StatsJson { get; set; } = """{"rttMs":42,"lossPct":1.5,"kbps":30,"jitterMs":3}""";
     public Task<string?> GetPeerStatsJsonAsync(string partnerId) => Task.FromResult(StatsJson);
 
+    // N10: screen-share doubles
+    public bool ShareAllowed { get; set; } = true;
+    public Task<bool> StartShareAsync() { if (!ShareAllowed) return Task.FromResult(false); Calls.Add("share:start"); return Task.FromResult(true); }
+    public Task StopShareAsync() { Calls.Add("share:stop"); return Task.CompletedTask; }
+    public Task<bool> IsSharingAsync() => Task.FromResult(Calls.Contains("share:start") && !Calls.Contains("share:stop"));
+
     public Task RaiseChat(string partnerId, string text)
         => OnChat?.Invoke(partnerId, text) ?? Task.CompletedTask;
 

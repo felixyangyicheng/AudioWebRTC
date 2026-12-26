@@ -201,6 +201,29 @@ public class WebRTCService : IMediaBridge
         return await module.InvokeSafeAsync<string>("peerStats", partnerId);
     }
 
+    // ── N10: screen sharing ──
+
+    /// <summary>Prompt for a display and share it over every live peer leg.</summary>
+    public async Task<bool> StartShareAsync()
+    {
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<bool>("startShare");
+    }
+
+    /// <summary>Stop sharing the display.</summary>
+    public async Task StopShareAsync()
+    {
+        var module = await EnsureInitializedAsync();
+        await module.InvokeVoidSafeAsync("stopShare");
+    }
+
+    /// <summary>Whether a display share is currently live.</summary>
+    public async Task<bool> IsSharingAsync()
+    {
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<bool>("isSharing");
+    }
+
     // ── Helpers ──
 
     private async ValueTask<IJSObjectReference> ModuleAsync()

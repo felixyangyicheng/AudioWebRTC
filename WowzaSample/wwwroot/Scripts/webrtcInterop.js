@@ -379,11 +379,17 @@ export function createPeerConnection(partnerId, polite) {
     // Remote track → attach to audio element
     pc.ontrack = (evt) => {
         console.log("WebRTC: Remote track received");
-        // M2 mesh: each partner has its own <audio data-partner="…"> lane.
-        const audio = document.querySelector('audio[data-partner="' + partnerId + '"]');
-        if (audio) {
-            audio.srcObject = evt.streams[0];
-            console.log("WebRTC: Attached remote stream to audio element");
+        const stream = evt.streams[0];
+        const kind = evt.track ? evt.track.kind : "audio";
+        // M2 mesh: each partner has its own lane; N10 adds a video lane.
+        const el = document.querySelector(
+            (kind === "video" ? "video" : "audio") + '[data-partner="' + partnerId + '"]');
+        if (el) {
+            el.srcObject = stream;
+            if (el.play) { el.play().catch(() => { /* autoplay policies */ }); }
+            // N10: reveal the video lane only when a video track actually lands.
+            if (kind === "video") { el.style.display = "block"; }
+            console.log("WebRTC: Attached remote " + kind + " stream for " + partnerId);
         }
     };
 
@@ -606,6 +612,63 @@ export function addIceCandidate(partnerId, candidateJson) {
     }
 }
 
+// ── N10: screen sharing (getDisplayMedia → video track added to every leg) ──
+
+let shareStream = null;
+
+async function renegotiateForShare(pc, partnerId) {
+    // Argument-less setLocalDescription yields an offer (stable) or an answer
+    // (have-remote-offer) — both are exactly what a share toggle needs.
+    try {
+        await pc.setLocalDescription();
+        if (state.dotNetRef) {
+            state.dotNetRef.invokeMethodAsync(
+                "OnLocalDescription", partnerId, JSON.stringify(pc.localDescription));
+        }
+    } catch (e) {
+        console.warn("WebRTC: share renegotiation failed for " + partnerId, e);
+    }
+}
+
+export async function startShare() {
+    if (shareStream) return true;
+    try {
+        shareStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+    } catch (e) {
+        console.warn("WebRTC: getDisplayMedia denied", e);
+        return false;
+    }
+
+    const track = shareStream.getVideoTracks()[0];
+    // OS-level "stop sharing" ends the track → clean up both ends gracefully.
+    track.addEventListener("ended", () => stopShare());
+
+    for (const id of Object.keys(state.connections)) {
+        state.connections[id].addTrack(track, shareStream);
+        await renegotiateForShare(state.connections[id], id);
+    }
+    console.log("WebRTC: screen sharing started on " + Object.keys(state.connections).length + " leg(s)");
+    return true;
+}
+
+export function stopShare() {
+    if (!shareStream) return true;
+    for (const id of Object.keys(state.connections)) {
+        const sender = state.connections[id].getSenders().find(s => s.track && s.track.kind === "video");
+        if (sender) {
+            try { sender.replaceTrack(null); } catch (e) { /* leg closing */ }
+        }
+    }
+    shareStream.getTracks().forEach((t) => { try { t.stop(); } catch (e) { /* already stopped */ } });
+    shareStream = null;
+    console.log("WebRTC: screen sharing stopped");
+    return true;
+}
+
+export function isSharing() {
+    return !!shareStream;
+}
+
 /** Close a specific peer connection */
 export function closeConnection(partnerId) {
     const pc = state.connections[partnerId];
@@ -622,11 +685,17 @@ export function closeConnection(partnerId) {
     if (audio) {
         audio.srcObject = null;
     }
+    const video = document.querySelector('video[data-partner="' + partnerId + '"]');
+    if (video) {
+        video.srcObject = null;
+        video.style.display = "none"; // N10
+    }
 }
 
 /** Close all peer connections */
 export function closeAllConnections() {
     Object.keys(state.connections).forEach((id) => closeConnection(id));
+    stopShare(); // N10: hanging up must end any active share too
 }
 
 function requireConnection(partnerId) {
