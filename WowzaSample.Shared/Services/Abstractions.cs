@@ -78,4 +78,13 @@ public interface IMediaBridge : IAsyncDisposable
 
     /// <summary>Set the browser tab title (used for incoming-call flashing).</summary>
     Task SetTitleAsync(string title);
+
+    // ── W1: Wowza WHIP ingest ──
+
+    /// <summary>Publish the local mic stream to the configured Wowza ingest URL.
+    /// Throws when unconfigured or the WHIP POST fails.</summary>
+    Task<bool> WhipPublishAsync();
+
+    Task WhipStopAsync();
+    Task<bool> WhipActiveAsync();
 }

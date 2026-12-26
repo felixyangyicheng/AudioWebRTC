@@ -386,6 +386,68 @@ export function chatReady(partnerId) {
     return !!ch && ch.readyState === "open";
 }
 
+// ── W1: Wowza WHIP ingest (RFC 9477 publish of the local mic stream) ──
+//
+// The stream is pushed sendonly to the ingest endpoint configured in
+// window.appConfig.wowzaIngest (server-side appsettings "Wowza:IngestUrl");
+// Wowza Streaming Engine (4.9+) re-serves it via WHEP/HLS/WebRTC to viewers.
+let whip = null;
+
+export async function whipPublish() {
+    const url = window.appConfig && window.appConfig.wowzaIngest;
+    if (!url) {
+        throw new Error("Wowza ingest URL not configured (Wowza:IngestUrl)");
+    }
+    if (!state.localStream) {
+        throw new Error("microphone stream not available — join the lobby first");
+    }
+    if (whip) {
+        return true;
+    }
+
+    const pc = new RTCPeerConnection({ iceServers: [] });
+    state.localStream.getTracks().forEach((track) => {
+        pc.addTransceiver(track, { direction: "sendonly" });
+    });
+
+    const offer = await pc.createOffer();
+    await pc.setLocalDescription(offer);
+
+    const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/sdp" },
+        body: pc.localDescription.sdp,
+    });
+    if (!res.ok) {
+        pc.close();
+        throw new Error("WHIP POST failed: HTTP " + res.status);
+    }
+
+    const answerSdp = await res.text();
+    await pc.setRemoteDescription({ type: "answer", sdp: answerSdp });
+    whip = { pc };
+    pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+            whipStop();
+        }
+    };
+    console.log("WebRTC: WHIP publish connected to " + url);
+    return true;
+}
+
+export function whipStop() {
+    if (whip) {
+        whip.pc.close();
+        whip = null;
+        console.log("WebRTC: WHIP publish stopped");
+    }
+    return true;
+}
+
+export function whipActive() {
+    return !!whip;
+}
+
 /** Create an SDP offer */
 export async function createOffer(partnerId) {
     const pc = requireConnection(partnerId);

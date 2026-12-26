@@ -34,7 +34,9 @@
             // round-trips, slightly slower setup). See webrtcInterop.js.
             nonTrickle: false,
             // Set false to force the JSON hub protocol. See signalingBridge.js.
-            useMessagePack: true
+            useMessagePack: true,
+            // W1: Wowza WHIP ingest endpoint (empty hides "Publish to Wowza").
+            wowzaIngest: @((MarkupString)IngestJson)
         };
     </script>
     @* Perf P11: SignalR + MessagePack UMD bundles are loaded on demand by
@@ -53,4 +55,6 @@
         username = Config["Turn:Username"] ?? string.Empty,
         credential = Config["Turn:Credential"] ?? string.Empty,
     });
+
+    private string IngestJson => JsonSerializer.Serialize(Config["Wowza:IngestUrl"] ?? string.Empty);
 }

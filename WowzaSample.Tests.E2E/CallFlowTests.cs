@@ -151,6 +151,11 @@ public class CallFlowTests
                 throw;
             }
 
+            // W1: Publish to Wowza — unconfigured ingest degrades with an error toast.
+            await alice.GetByRole(AriaRole.Button, new() { Name = "Publish to Wowza" }).ClickAsync();
+            await alice.Locator(".toast-item.error", new() { HasText = "not configured" })
+                .First.WaitForAsync(new() { Timeout = 10_000 });
+
             // Alice hangs up; Bob's lobby frees up.
             await alice.GetByRole(AriaRole.Button, new() { Name = "Hang Up" }).ClickAsync();
             await bob.Locator("button[aria-label='Call Alice']").WaitForAsync();

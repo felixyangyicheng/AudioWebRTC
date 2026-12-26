@@ -549,6 +549,47 @@ public class CallSessionTests
         }
     }
 
+    // ────────────────────────── W1: Wowza WHIP publish ──────────────────────────
+
+    [Fact]
+    public async Task ToggleWowzaPublish_StartsThenStopsWithToasts()
+    {
+        var (session, media, signaling, toasts) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await session.ToggleWowzaPublishAsync();
+            Assert.True(session.PublishingToWowza);
+            Assert.Contains("whip:publish", media.Calls);
+            Assert.Contains(toasts, t => t.Type == ToastType.Success && t.Text.Contains("Publishing"));
+
+            await session.ToggleWowzaPublishAsync();
+            Assert.False(session.PublishingToWowza);
+            Assert.Contains("whip:stop", media.Calls);
+        }
+    }
+
+    [Fact]
+    public async Task ToggleWowzaPublish_Unconfigured_ReportsErrorToast()
+    {
+        var (session, media, signaling, toasts) = CreateSession();
+        media.WhipConfigured = false;
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await session.ToggleWowzaPublishAsync();
+
+            Assert.False(session.PublishingToWowza);
+            Assert.Contains(toasts, t => t.Type == ToastType.Error && t.Text.Contains("not configured"));
+        }
+    }
+
     [Fact]
     public async Task RingTimeout_NoAnswer_AutoHangsUpAndWarns()
     {

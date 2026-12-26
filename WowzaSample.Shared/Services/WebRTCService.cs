@@ -171,6 +171,29 @@ public class WebRTCService : IMediaBridge
             await OnChat.Invoke(partnerId, text);
     }
 
+    // ── W1: Wowza WHIP ingest ──
+
+    /// <summary>Publish the local stream to the Wowza WHIP endpoint (URL from window.appConfig).</summary>
+    public async Task<bool> WhipPublishAsync()
+    {
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<bool>("whipPublish");
+    }
+
+    /// <summary>Stop the WHIP publish session.</summary>
+    public async Task WhipStopAsync()
+    {
+        var module = await EnsureInitializedAsync();
+        await module.InvokeVoidSafeAsync("whipStop");
+    }
+
+    /// <summary>Whether a WHIP publish is currently up.</summary>
+    public async Task<bool> WhipActiveAsync()
+    {
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<bool>("whipActive");
+    }
+
     // ── Helpers ──
 
     private async ValueTask<IJSObjectReference> ModuleAsync()

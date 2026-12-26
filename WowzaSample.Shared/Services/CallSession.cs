@@ -62,6 +62,8 @@ public sealed class CallSession : IAsyncDisposable
     public event Func<ChatLine, Task>? ChatReceived;
     // CDR: recent completed calls, loaded once after connecting.
     public IReadOnlyList<CallSummary> RecentCalls { get; private set; } = [];
+    // W1: whether the local mic is being published to Wowza (WHIP).
+    public bool PublishingToWowza { get; private set; }
     /// <summary>UTC instant the active call started (null when idle). The 1s
     /// duration ticker lives in the CallTimer component so ticking never
     /// re-renders the whole page over the circuit.</summary>
@@ -207,6 +209,34 @@ public sealed class CallSession : IAsyncDisposable
         Notify();
     }
 
+    // ── W1: Wowza WHIP ingest toggle ──
+
+    public async Task ToggleWowzaPublishAsync()
+    {
+        try
+        {
+            if (PublishingToWowza)
+            {
+                await _media.WhipStopAsync();
+                PublishingToWowza = false;
+                _toast.ShowInfo("Stopped publishing to Wowza.");
+            }
+            else
+            {
+                if (await _media.WhipPublishAsync())
+                {
+                    PublishingToWowza = true;
+                    _toast.ShowSuccess("Publishing to Wowza (WHIP).");
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            _toast.ShowError(ex.Message);
+        }
+
+        Notify();
+    }
     // ── Signaling event handlers ──
 
     private void WireSignalingEvents()

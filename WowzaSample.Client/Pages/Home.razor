@@ -46,6 +46,15 @@
                     disabled="@(Session.Phase == CallPhase.Idle)">
                 <i class="bi bi-telephone-x-fill"></i> Hang Up
             </button>
+
+            @* W1: push the mic to Wowza via WHIP while in a call. *@
+            @if (Session.Phase == CallPhase.InCall)
+            {
+                <button class="btn @(Session.PublishingToWowza ? "btn-primary" : "btn-default")"
+                        @onclick="Session.ToggleWowzaPublishAsync">
+                    @(Session.PublishingToWowza ? "Stop Wowza Publish" : "Publish to Wowza")
+                </button>
+            }
         </div>
 
         @if (Session.Phase == CallPhase.InCall)

@@ -8,14 +8,16 @@ internal static partial class AppConfiguration
         // T6: baseline CSP. 'unsafe-inline' is required by the inline appConfig
         // script + per-component inline style attributes; 'wasm-unsafe-eval'
         // lets the .NET WebAssembly runtime instantiate its module (no eval).
-        // connect-src covers the SignalR WebSocket plus same-origin fetches.
-        const string csp =
+        // connect-src covers the SignalR WebSocket, same-origin fetches and —
+        // W1 — the configured Wowza WHIP ingest origin.
+        var ingestOrigin = IngestOrigin(app.Configuration["Wowza:IngestUrl"]);
+        var csp =
             "default-src 'self'; " +
             "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; " +
             "style-src 'self' 'unsafe-inline'; " +
             "img-src 'self' data:; " +
             "font-src 'self' data:; " +
-            "connect-src 'self' ws: wss:; " +
+            $"connect-src 'self' ws: wss:{ingestOrigin}; " +
             "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
         app.Use(async (http, next) =>
         {
@@ -76,4 +78,13 @@ internal sealed class RequireAuthenticationMiddleware
         => http.User.Identity?.IsAuthenticated == true
             ? _next(http)
             : Results.Redirect("/login").ExecuteAsync(http);
+}
+
+internal static partial class AppConfiguration
+{
+    /// <summary>W1: derive the ingest scheme://host allow-token from the configured URL.</summary>
+    private static string IngestOrigin(string? ingestUrl)
+        => Uri.TryCreate(ingestUrl, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+            ? $" {uri.Scheme}://{uri.Authority}"
+            : string.Empty;
 }

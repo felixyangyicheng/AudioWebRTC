@@ -52,6 +52,21 @@ internal sealed class FakeMedia : IMediaBridge
     public Task RaisePeerState(string partnerId, string state)
         => OnPeerState?.Invoke(partnerId, state) ?? Task.CompletedTask;
 
+    // W1: Wowza WHIP doubles
+    public bool WhipConfigured { get; set; } = true;
+    public string? WhipError { get; set; }
+
+    public Task<bool> WhipPublishAsync()
+    {
+        if (WhipError is not null) throw new InvalidOperationException(WhipError);
+        if (!WhipConfigured) throw new InvalidOperationException("Wowza ingest URL not configured (Wowza:IngestUrl)");
+        Calls.Add("whip:publish");
+        return Task.FromResult(true);
+    }
+
+    public Task WhipStopAsync() { Calls.Add("whip:stop"); return Task.CompletedTask; }
+    public Task<bool> WhipActiveAsync() => Task.FromResult(Calls.Contains("whip:publish") && !Calls.Contains("whip:stop"));
+
     public Task RaiseLocalDescription(string partnerId, string descriptionJson)
         => OnLocalDescription?.Invoke(partnerId, descriptionJson) ?? Task.CompletedTask;
 
