@@ -147,6 +147,14 @@ public abstract class CallRegistryBehaviorTests
         Assert.Single(await r.SnapshotOffersAsync());
     });
 
+    [Fact]
+    public Task Touch_KeepsStateUsable() => RunAsync(async r =>
+    {
+        Assert.True(await r.TryAddUserAsync(U("Alice", "a")));
+        await r.TouchAsync("a"); // no-op in-process, TTL refresh on Redis
+        Assert.NotNull(await r.FindUserAsync("a"));
+    });
+
     // ── S3 capacity guards ──
 
     [Fact]

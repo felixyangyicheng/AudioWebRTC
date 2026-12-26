@@ -42,6 +42,11 @@ public interface ICallRegistry
     /// <summary>Atomically removes the user from their call; returns remaining peers.</summary>
     ValueTask<List<User>> LeaveCallAsync(string connectionId);
 
+    /// <summary>C1 heartbeat for distributed stores: refreshes the presence,
+    /// call and outgoing-offer TTLs owned by this connection. No-op in the
+    /// in-process registry.</summary>
+    ValueTask TouchAsync(string connectionId);
+
     // Inspection helpers (tests / diagnostics).
     ValueTask<List<User>> SnapshotUsersAsync();
 

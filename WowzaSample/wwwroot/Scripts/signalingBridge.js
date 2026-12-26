@@ -16,6 +16,7 @@ const RECONNECT_MAX_ATTEMPTS = 6;
 let restartParams = null;      // { hubUrl, username } captured at start()
 let stopRequested = false;
 let reconnectAttempts = 0;
+let touchTimer = null;         // C1 heartbeat
 
 // Perf P11: the SignalR UMD bundles (~270 KB raw, ~85 KB compressed) are no
 // longer loaded on every page render. They are injected on demand the first
@@ -115,6 +116,14 @@ export async function start(hubUrl, ref, username) {
     await connection.start();
     console.log("Signaling: Connected, joining as " + username);
     await connection.invoke("Join", username);
+
+    // C1: heartbeat so Redis presence/call TTLs survive an idle lobby session.
+    clearInterval(touchTimer);
+    touchTimer = setInterval(() => {
+        try { connection.invoke("Touch").catch(() => { /* reconnect path handles loss */ }); }
+        catch (e) { /* connection already gone */ }
+    }, 20000);
+
     return connection.connectionId;
 }
 
@@ -147,6 +156,8 @@ function scheduleColdReconnect() {
 /** Stop and disconnect */
 export function stop() {
     stopRequested = true;
+    clearInterval(touchTimer);
+    touchTimer = null;
     if (connection) {
         return connection.stop();
     }

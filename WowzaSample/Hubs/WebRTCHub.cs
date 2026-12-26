@@ -171,6 +171,9 @@ namespace WowzaSample.Hubs
         // WebRTC Signal Handler
         public async Task SendSignal(string signal, string targetConnectionId)
         {
+            // C1: our own presence/call/offers TTLs ride along with activity.
+            await _registry.TouchAsync(Context.ConnectionId);
+
             var callingUser = await _registry.FindUserAsync(Context.ConnectionId);
             var targetUser = await _registry.FindUserAsync(targetConnectionId);
 
@@ -187,6 +190,10 @@ namespace WowzaSample.Hubs
                 await Clients.Client(targetConnectionId).receiveSignal(callingUser, signal);
             }
         }
+
+        /// <summary>C1: lightweight heartbeat (every ~20 s from the browser) that
+        /// keeps distributed presence/call/offer TTLs alive for this connection.</summary>
+        public ValueTask Touch() => _registry.TouchAsync(Context.ConnectionId);
 
         #region Private Helpers
 

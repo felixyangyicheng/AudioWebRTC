@@ -239,6 +239,7 @@ public sealed class CallRegistry : ICallRegistry
     ValueTask<int> ICallRegistry.RemoveOffersByCallerAsync(string callerId) => new(RemoveOffersByCaller(callerId));
     ValueTask<bool> ICallRegistry.TryStartCallAsync(User userA, User userB) => new(TryStartCall(userA, userB));
     ValueTask<List<User>> ICallRegistry.LeaveCallAsync(string connectionId) => new(LeaveCall(connectionId));
+    ValueTask ICallRegistry.TouchAsync(string connectionId) => default; // no TTL in-process (C1)
     ValueTask<List<User>> ICallRegistry.SnapshotUsersAsync() => new(SnapshotUsers());
     ValueTask<List<UserCall>> ICallRegistry.SnapshotCallsAsync() => new(SnapshotCalls());
     ValueTask<List<CallOffer>> ICallRegistry.SnapshotOffersAsync() => new(SnapshotOffers());
