@@ -46,6 +46,30 @@ public class CdrServiceTests
         Assert.Empty(writer.Recent());
     }
 
+    // N1: PostgreSQL round-trip, enabled via CDR_POSTGRES_CONNECTION (CI provides it).
+    [Fact]
+    public async Task PostgresWriter_RoundTrips_WhenConfigured()
+    {
+        var conn = Environment.GetEnvironmentVariable("CDR_POSTGRES_CONNECTION");
+        if (string.IsNullOrWhiteSpace(conn))
+        {
+            return; // suite not available locally
+        }
+
+        var table = $"cdr_test_{Guid.NewGuid():N}".Replace('-', '_');
+        await using (var writer = new PostgresCdrWriter(conn, NullLoggerFactory.Instance.CreateLogger("pg"), table))
+        {
+            var started = new DateTime(2026, 12, 26, 11, 0, 0, DateTimeKind.Utc);
+            writer.Write(new CallRecord(["Alice", "Bob"], started, started.AddSeconds(42), "hangup"));
+
+            var recent = writer.Recent();
+            Assert.Single(recent);
+            Assert.Equal(["Alice", "Bob"], recent[0].ParticipantNames);
+            Assert.Equal(42, recent[0].DurationSeconds, 1);
+            Assert.Equal("hangup", recent[0].EndReason);
+        }
+    }
+
     private sealed class CdrServiceFactoryProbe(string file)
     {
         public ICdrWriter Writer { get; } =

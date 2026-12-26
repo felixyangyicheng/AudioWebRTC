@@ -35,11 +35,30 @@ public interface ICdrWriter
 public static class CdrService
 {
     public static ICdrWriter Create(string? sqlitePath, string? contentRoot, ILogger logger)
+        => Create(sqlitePath, contentRoot, logger, postgresConnectionString: null);
+
+    /// <summary>N1: PostgreSQL wins when configured — required for multi-instance
+    /// deployments where per-node SQLite files would fragment the records.</summary>
+    public static ICdrWriter Create(string? sqlitePath, string? contentRoot, ILogger logger,
+        string? postgresConnectionString)
     {
+        if (!string.IsNullOrWhiteSpace(postgresConnectionString))
+        {
+            try
+            {
+                return new PostgresCdrWriter(postgresConnectionString, logger);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "CDR PostgreSQL init failed; call records disabled");
+                return NullCdrWriter.Instance;
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(sqlitePath))
         {
             logger.LogInformation("CDR disabled (Sqlite:Path not set)");
-            return new NullCdrWriter();
+            return NullCdrWriter.Instance;
         }
 
         var fullPath = Path.IsPathRooted(sqlitePath)
@@ -53,7 +72,7 @@ public static class CdrService
         catch (Exception ex)
         {
             logger.LogError(ex, "CDR SQLite init failed at {Path}; call records disabled", fullPath);
-            return new NullCdrWriter();
+            return NullCdrWriter.Instance;
         }
     }
 }
@@ -193,4 +212,109 @@ internal sealed class SqliteCdrWriter : ICdrWriter, IDisposable
     public void Dispose()
     {
     }
+}
+
+/// <summary>
+/// N1: PostgreSQL CDR sink. One table shared by all app instances; timestamps
+/// stored as timestamptz, participants as jsonb. Schema auto-creates; writes
+/// are async and never allowed to fault signaling (failures log + swallow).
+/// </summary>
+public sealed class PostgresCdrWriter : ICdrWriter, IAsyncDisposable
+{
+    private readonly Npgsql.NpgsqlDataSource _dataSource;
+    private readonly string _table;
+    private readonly ILogger _logger;
+
+    public PostgresCdrWriter(string connectionString, ILogger logger, string table = "call_records")
+    {
+        // Table name is config/test-scoped, never user input; still quoted.
+        if (!System.Text.RegularExpressions.Regex.IsMatch(table, "^[A-Za-z_][A-Za-z0-9_]*$"))
+        {
+            throw new ArgumentException("invalid CDR table name", nameof(table));
+        }
+
+        _dataSource = Npgsql.NpgsqlDataSource.Create(connectionString);
+        _table = table;
+        _logger = logger;
+        EnsureSchemaAsync().GetAwaiter().GetResult();
+    }
+
+    private async Task EnsureSchemaAsync()
+    {
+        await using var cmd = _dataSource.CreateCommand($"""
+            CREATE TABLE IF NOT EXISTS "{_table}" (
+                id BIGSERIAL PRIMARY KEY,
+                participants JSONB NOT NULL,
+                started_utc TIMESTAMPTZ NOT NULL,
+                ended_utc TIMESTAMPTZ NOT NULL,
+                duration_seconds DOUBLE PRECISION NOT NULL,
+                end_reason TEXT NOT NULL,
+                recorded_utc TIMESTAMPTZ NOT NULL DEFAULT now()
+            );
+            CREATE INDEX IF NOT EXISTS "ix_{_table}_ended" ON "{_table}" (ended_utc DESC);
+            """);
+        await cmd.ExecuteNonQueryAsync();
+    }
+
+    public void Write(CallRecord record) => WriteAsync(record).GetAwaiter().GetResult();
+
+    private async Task WriteAsync(CallRecord record)
+    {
+        try
+        {
+            await using var cmd = _dataSource.CreateCommand($"""
+                INSERT INTO "{_table}" (participants, started_utc, ended_utc, duration_seconds, end_reason)
+                VALUES ($1, $2, $3, $4, $5)
+                """);
+            cmd.Parameters.AddWithValue(JsonSerializer.Serialize(record.Participants));
+            cmd.Parameters.AddWithValue(record.StartedUtc);
+            cmd.Parameters.AddWithValue(record.EndedUtc);
+            cmd.Parameters.AddWithValue(record.DurationSeconds);
+            cmd.Parameters.AddWithValue(record.EndReason);
+            await cmd.ExecuteNonQueryAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "CDR write failed ({Participants})", string.Join(",", record.Participants));
+        }
+    }
+
+    public List<CallSummary> Recent(int take = 10)
+        => Task.Run(() => RecentAsync(take)).GetAwaiter().GetResult();
+
+    // Write runs inside a hub invocation; blocking there is acceptable because
+    // teardown is rare, but the insert itself is a single parameterized round-trip.
+
+    private async Task<List<CallSummary>> RecentAsync(int take)
+    {
+        try
+        {
+            await using var cmd = _dataSource.CreateCommand($"""
+                SELECT participants, ended_utc, duration_seconds, end_reason
+                FROM "{_table}" ORDER BY ended_utc DESC LIMIT $1
+                """);
+            cmd.Parameters.AddWithValue(take);
+
+            var list = new List<CallSummary>();
+            await using var reader = await cmd.ExecuteReaderAsync();
+            while (await reader.ReadAsync())
+            {
+                var names = JsonSerializer.Deserialize<List<string>>(reader.GetString(0)) ?? [];
+                list.Add(new CallSummary(
+                    names,
+                    reader.GetFieldValue<DateTime>(1).ToUniversalTime(),
+                    reader.GetDouble(2),
+                    reader.GetString(3)));
+            }
+
+            return list;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "CDR read failed");
+            return [];
+        }
+    }
+
+    public async ValueTask DisposeAsync() => await _dataSource.DisposeAsync();
 }

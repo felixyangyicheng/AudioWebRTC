@@ -19,6 +19,8 @@
     <PackageReference Include="StackExchange.Redis"  />
     <!-- CDR: call-detail records in SQLite (server-side, config key Sqlite:Path). -->
     <PackageReference Include="Microsoft.Data.Sqlite" />
+    <!-- N1: CDR on PostgreSQL for multi-instance deployments (config Postgres:ConnectionString). -->
+    <PackageReference Include="Npgsql" />
     <!-- MessagePack hub protocol (perf P6); client feature-detects and falls back to JSON. -->
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack"  />
   </ItemGroup>

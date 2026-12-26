@@ -31,10 +31,12 @@ internal static partial class AppConfiguration
         builder.Services.AddSingleton<IUserListBroadcaster, UserListBroadcaster>();
 
         // CDR: SQLite call records when Sqlite:Path is configured; no-op sink otherwise.
+        // N1: Postgres:ConnectionString takes priority (shared across replicas).
         builder.Services.AddSingleton<ICdrWriter>(sp => CdrService.Create(
             builder.Configuration["Sqlite:Path"],
             builder.Environment.ContentRootPath,
-            sp.GetRequiredService<ILoggerFactory>().CreateLogger("WowzaSample.Cdr")));
+            sp.GetRequiredService<ILoggerFactory>().CreateLogger("WowzaSample.Cdr"),
+            builder.Configuration["Postgres:ConnectionString"]));
 
         return builder;
     }

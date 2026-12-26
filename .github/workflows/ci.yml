@@ -18,10 +18,22 @@ jobs:
           --health-interval 5s
           --health-timeout 3s
           --health-retries 10
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
 
     env:
       # C3/E3: activates the Redis-backed ICallRegistry contract suite.
       WEBRTC_REDIS_CONNECTION: "localhost:6379,abortConnect=false"
+      # N1: activates the PostgreSQL CDR round-trip test.
+      CDR_POSTGRES_CONNECTION: "Host=localhost;Database=postgres;Username=postgres"
 
     steps:
       - uses: actions/checkout@v4
