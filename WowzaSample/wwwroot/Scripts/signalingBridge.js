@@ -149,7 +149,18 @@ function scheduleColdReconnect() {
         start(restartParams.hubUrl, dotNetRef, restartParams.username)
             .then((connectionId) =>
                 dotNetRef.invokeMethodAsync("OnReconnected", connectionId || ""))
-            .catch(() => scheduleColdReconnect());
+            .catch((err) => {
+                // T2: the auth cookie expired (hub [Authorize] answers 401/403) —
+                // retrying is pointless, send the user back to the login page.
+                const status = err && (err.statusCode || (err.response && err.response.status));
+                if (status === 401 || status === 403) {
+                    console.warn("Signaling: session expired, returning to login");
+                    stopRequested = true;
+                    window.location.assign("/login?expired=1");
+                    return;
+                }
+                scheduleColdReconnect();
+            });
     }, delay);
 }
 

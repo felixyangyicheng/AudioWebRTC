@@ -92,3 +92,6 @@ label { display: inline-block; max-width: 100%; margin-bottom: 5px; font-weight:
 hr { margin-top: 20px; margin-bottom: 20px; border: 0; border-top: 1px solid #eee; }
 footer { color: #777; }
 audio { width: 100%; max-width: 480px; }
+
+.alert { padding: 12px 16px; margin-bottom: 16px; border: 1px solid #fbeed5;
+         border-radius: 4px; background-color: #fcf8e3; color: #c09853; }

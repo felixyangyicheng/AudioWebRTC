@@ -10,6 +10,10 @@
         <div class="well" style="margin-top:80px; padding:24px;">
             <h3>WebRTC Audio Caller</h3>
             <p class="text-muted">Sign in to join the call lobby (demo auth — any unique name, no password).</p>
+            @if (Expired)
+            {
+                <div class="alert">Your session expired — please sign in again.</div>
+            }
             <form method="post" action="/account/login">
                 <input type="hidden" name="__RequestVerificationToken" value="@tokenValue" />
                 <label for="username">Display account</label>
@@ -22,6 +26,9 @@
 </div>
 
 @code {
+    [SupplyParameterFromQuery(Name = "expired")]
+    public bool Expired { get; set; }
+
     private string tokenValue = "";
 
     protected override void OnInitialized()
