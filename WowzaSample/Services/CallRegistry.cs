@@ -71,13 +71,18 @@ public sealed class CallRegistry : ICallRegistry
     /// Recomputes <see cref="User.InCall"/> for every user and returns a fresh
     /// snapshot list safe to hand to SignalR for serialization.
     /// </summary>
-    public List<User> GetUserListSnapshot()
+    public List<User> GetUserListSnapshot(string? room = null)
     {
         lock (_gate)
         {
             var list = new List<User>(_users.Count);
             foreach (var user in _users.Values)
             {
+                if (room is not null && user.Room != room)
+                {
+                    continue;
+                }
+
                 user.InCall = _callIndex.ContainsKey(user.ConnectionId);
                 list.Add(user);
             }
@@ -263,7 +268,7 @@ public sealed class CallRegistry : ICallRegistry
     ValueTask<bool> ICallRegistry.TryAddUserAsync(User user) => new(TryAddUser(user));
     ValueTask ICallRegistry.RemoveUserAsync(string connectionId) { RemoveUser(connectionId); return default; }
     ValueTask<User?> ICallRegistry.FindUserAsync(string connectionId) => new ValueTask<User?>(FindUser(connectionId));
-    ValueTask<List<User>> ICallRegistry.GetUserListSnapshotAsync() => new(GetUserListSnapshot());
+    ValueTask<List<User>> ICallRegistry.GetUserListSnapshotAsync(string? room) => new(GetUserListSnapshot(room));
     ValueTask<bool> ICallRegistry.IsInCallAsync(string connectionId) => new(IsInCall(connectionId));
     ValueTask<bool> ICallRegistry.AreInSameCallAsync(string connectionIdA, string connectionIdB) => new(AreInSameCall(connectionIdA, connectionIdB));
     ValueTask<bool> ICallRegistry.TryAddOfferAsync(User caller, User callee) => new(TryAddOffer(caller, callee));

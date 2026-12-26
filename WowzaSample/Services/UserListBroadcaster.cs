@@ -32,9 +32,10 @@ public sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
     private readonly ICallRegistry _registry;
     private readonly Lock _gate = new();
     private Timer? _timer;
-    // Value baseline (connId → InCall). GetUserListSnapshot mutates shared User
-    // instances, so keeping the previous List<User> would alias live state.
-    private Dictionary<string, bool> _previous = [];
+    // Value baseline (connId → (InCall, Room)). GetUserListSnapshot mutates
+    // shared User instances, so keeping the previous List<User> would alias
+    // live state; Room is kept for N9 per-room group fan-out.
+    private Dictionary<string, (bool InCall, string Room)> _previous = [];
 
     public UserListBroadcaster(IHubContext<WebRTCHub, IWebRTCHub> hubContext, ICallRegistry registry)
     {
@@ -67,40 +68,46 @@ public sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
         {
             var current = await _registry.GetUserListSnapshotAsync();
             var (joined, left, busy) = Diff(_previous, current);
-            _previous = current.ToDictionary(u => u.ConnectionId, u => u.InCall);
+            _previous = current.ToDictionary(u => u.ConnectionId, u => (u.InCall, u.Room));
 
-            var clients = _hubContext.Clients.All;
+            // N9: every delta goes only to the affected user's room group.
             foreach (var user in joined)
             {
                 // Idempotent on the client (upsert): fresh joiners may also
                 // receive their own delta right after their full sync.
-                await clients.userJoined(user);
+                await _hubContext.Clients.Group(user.Room).userJoined(user);
             }
 
-            foreach (var connectionId in left)
+            foreach (var (connectionId, room) in left)
             {
-                await clients.userLeft(connectionId);
+                await _hubContext.Clients.Group(room).userLeft(connectionId);
             }
 
-            foreach (var (connectionId, inCall) in busy)
+            foreach (var (connectionId, inCall, room) in busy)
             {
-                await clients.userBusy(connectionId, inCall);
+                await _hubContext.Clients.Group(room).userBusy(connectionId, inCall);
             }
         }
-        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
+        catch
         {
+            // Fan-out must never crash the process (async void): swallow
+            // shutdown races AND transport failures alike.
         }
     }
 
-    private static (List<User> Joined, List<string> Left, List<(string ConnectionId, bool InCall)> Busy)
-        Diff(Dictionary<string, bool> previous, List<User> current)
+    private static (List<User> Joined, List<(string ConnectionId, string Room)> Left,
+        List<(string ConnectionId, bool InCall, string Room)> Busy)
+        Diff(Dictionary<string, (bool InCall, string Room)> previous, List<User> current)
     {
         var joined = current.Where(u => !previous.ContainsKey(u.ConnectionId)).ToList();
         var currIds = new HashSet<string>(current.Select(u => u.ConnectionId));
-        var left = previous.Keys.Where(id => !currIds.Contains(id)).ToList();
+        var left = previous
+            .Where(kv => !currIds.Contains(kv.Key))
+            .Select(kv => (kv.Key, kv.Value.Room))
+            .ToList();
         var busy = current
-            .Where(u => previous.TryGetValue(u.ConnectionId, out var old) && old != u.InCall)
-            .Select(u => (u.ConnectionId, u.InCall))
+            .Where(u => previous.TryGetValue(u.ConnectionId, out var old) && old.InCall != u.InCall)
+            .Select(u => (u.ConnectionId, u.InCall, u.Room))
             .ToList();
 
         return (joined, left, busy);

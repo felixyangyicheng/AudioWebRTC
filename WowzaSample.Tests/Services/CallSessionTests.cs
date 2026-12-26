@@ -58,7 +58,7 @@ public class CallSessionTests
             Assert.Equal(TransportState.Connected, session.Transport);
             Assert.Contains("init", media.Calls);
             Assert.Contains("getUserMedia", media.Calls);
-            Assert.Contains($"start:{MyId}:alice", signaling.Calls);
+            Assert.Contains(signaling.Calls, c => c.StartsWith($"start:{MyId}:alice:Main")); // N9 default room
             Assert.Contains(toasts, t => t.Type == ToastType.Success && t.Text.Contains("Mic-A"));
         }
     }

@@ -128,15 +128,17 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
         return removed
         """;
 
-    // KEYS: idx:users ; ARGV: userPrefix, callPrefix
+    // KEYS: idx:users ; ARGV: userPrefix, callPrefix, room ("" = all rooms, N9)
     private const string SnapshotUsersLua = """
         local out = {}
         for _, m in ipairs(redis.call('SMEMBERS', KEYS[1])) do
             local s = redis.call('GET', ARGV[1] .. m)
             if s then
                 local u = cjson.decode(s)
-                u.InCall = (redis.call('EXISTS', ARGV[2] .. m) == 1)
-                table.insert(out, cjson.encode(u))
+                if ARGV[3] == '' or u.Room == ARGV[3] then
+                    u.InCall = (redis.call('EXISTS', ARGV[2] .. m) == 1)
+                    table.insert(out, cjson.encode(u))
+                end
             else
                 redis.call('SREM', KEYS[1], m)
             end
@@ -276,10 +278,10 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
         return v.IsNull ? null : Deserialize<User>(v);
     }
 
-    public async ValueTask<List<User>> GetUserListSnapshotAsync()
+    public async ValueTask<List<User>> GetUserListSnapshotAsync(string? room = null)
     {
         var result = await _db.ScriptEvaluateAsync(
-            SnapshotUsersLua, [_idxUsers], [_p + "u:", _p + "c:"]).ConfigureAwait(false);
+            SnapshotUsersLua, [_idxUsers], [_p + "u:", _p + "c:", room ?? ""]).ConfigureAwait(false);
         return ToUserList(result);
     }
 

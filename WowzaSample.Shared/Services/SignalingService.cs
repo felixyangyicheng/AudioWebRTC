@@ -46,7 +46,7 @@ public class SignalingService : ISignaling
     }
 
     /// <summary>Start the browser-side SignalR connection and join the hub.</summary>
-    public async Task StartAsync(string hubUrl, string username)
+    public async Task StartAsync(string hubUrl, string username, string room = "Main")
     {
         if (_started) return;
 
@@ -55,7 +55,7 @@ public class SignalingService : ISignaling
 
         var module = await ModuleAsync();
         var connectionId = await module.InvokeSafeAsync<string>(
-            "start", hubUrl, _dotNetRef, username);
+            "start", hubUrl, _dotNetRef, username, room);
 
         MyConnectionId = connectionId
             ?? throw new InvalidOperationException("JS runtime disconnected while starting signaling.");

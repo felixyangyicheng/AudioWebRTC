@@ -89,7 +89,7 @@ public class WebRTCHubTests
         var b = CreateHub(CallerId);
         var hub = b.Build();
 
-        await hub.Join("Alice");
+        await hub.Join("Alice", "Main");
 
         var user = Assert.Single(b.Registry.SnapshotUsers());
         Assert.Equal("Alice", user.Username);
@@ -109,7 +109,7 @@ public class WebRTCHubTests
         b.AddUser("Alice", CallerId);
         var hub = b.Build();
 
-        await hub.Join("Bob");
+        await hub.Join("Bob", "Main");
 
         var users = b.Registry.SnapshotUsers();
         Assert.Equal(2, users.Count);
@@ -547,5 +547,39 @@ public class WebRTCHubTests
 
         Assert.Empty(b.Registry.SnapshotUsers());
         b.BroadcasterMock.Verify(x => x.NotifyChanged(), Times.AtLeastOnce);
+    }
+
+    // ────────────────────────────── N9 rooms ──────────────────────────────
+
+    [Fact]
+    public async Task Join_FullSyncIsScopedToTheUserRoom()
+    {
+        var b = CreateHub(CallerId);
+        // Someone already sits in another room.
+        b.Registry.AddUser(new User { Username = "Zoe", ConnectionId = "conn-zoe", Room = "Lounge" });
+        var hub = b.Build();
+
+        await hub.Join("Alice", "Main");
+
+        b.CallerProxy.Verify(
+            p => p.updateUserList(It.Is<List<User>>(
+                l => l.Count == 1 && l[0].ConnectionId == CallerId && l[0].Room == "Main")),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task CallUser_AcrossRooms_IsDeclined()
+    {
+        var b = CreateHub(CallerId);
+        b.Registry.AddUser(new User { Username = "Alice", ConnectionId = CallerId, Room = "Main" });
+        b.Registry.AddUser(new User { Username = "Bob", ConnectionId = TargetId, Room = "Lounge" });
+        var hub = b.Build();
+
+        await hub.CallUser(TargetId);
+
+        Assert.Empty(b.Registry.SnapshotOffers());
+        b.CallerProxy.Verify(
+            p => p.callDeclined(It.IsAny<User>(), It.Is<string>(m => m.Contains("different room"))),
+            Times.Once);
     }
 }

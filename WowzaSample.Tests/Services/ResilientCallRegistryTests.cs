@@ -87,7 +87,7 @@ public class ResilientCallRegistryTests
             Context = context.Object,
         };
 
-        var returnedId = await hub.Join("alice");
+        var returnedId = await hub.Join("alice", "Main");
 
         Assert.Equal("conn-x", returnedId);
         caller.Verify(

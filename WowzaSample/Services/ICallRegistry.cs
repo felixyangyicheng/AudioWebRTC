@@ -27,7 +27,8 @@ public interface ICallRegistry
     ValueTask<User?> FindUserAsync(string connectionId);
 
     /// <summary>Recomputes InCall flags and returns a snapshot safe to broadcast.</summary>
-    ValueTask<List<User>> GetUserListSnapshotAsync();
+    /// <summary>N9: optionally filter to one room (null = all rooms).</summary>
+    ValueTask<List<User>> GetUserListSnapshotAsync(string? room = null);
 
     ValueTask<bool> IsInCallAsync(string connectionId);
 

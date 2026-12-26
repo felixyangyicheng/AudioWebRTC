@@ -13,9 +13,13 @@
                 </div>
                 <div class="modal-body">
                     <p>Please enter your name to join:</p>
-                    <input type="text" class="form-control" @bind-value="_username" 
-                           @bind-value:event="oninput" placeholder="Your name" 
-                           @onkeydown="OnKeyDown" />
+                    <input type="text" class="form-control" @bind-value="_username"
+                           @bind-value:event="oninput" placeholder="Your name"
+                           @onkeydown="OnKeyDown" autofocus />
+                    @* N9: lobby room (default Main). *@
+                    <label for="room-input" style="margin-top:10px;">Room</label>
+                    <input id="room-input" type="text" class="form-control" @bind="_room"
+                           maxlength="32" placeholder="Main" />
                 </div>
                 <div class="modal-footer">
                     <button class="btn btn-primary" @onclick="Submit" disabled="@string.IsNullOrWhiteSpace(_username)">
@@ -29,16 +33,21 @@
 
 @code {
     [Parameter] public bool Visible { get; set; }
-    [Parameter] public EventCallback<string> OnSubmit { get; set; }
+
+    /// <summary>N9: submit carries (display name, room).</summary>
+    [Parameter] public EventCallback<(string Name, string Room)> OnSubmit { get; set; }
 
     private bool _visible;
     private string _username = "";
+    private string _room = "Main";
 
     protected override void OnParametersSet()
     {
         _visible = Visible;
         if (Visible)
+        {
             _username = "";
+        }
     }
 
     private async Task OnKeyDown(KeyboardEventArgs e)
@@ -50,6 +59,7 @@
     private async Task Submit()
     {
         _visible = false;
-        await OnSubmit.InvokeAsync(_username.Trim());
+        var room = string.IsNullOrWhiteSpace(_room) ? "Main" : _room.Trim();
+        await OnSubmit.InvokeAsync((_username.Trim(), room));
     }
 }

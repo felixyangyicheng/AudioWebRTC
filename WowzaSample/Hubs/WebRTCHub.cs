@@ -45,15 +45,22 @@ namespace WowzaSample.Hubs
         /// skipNegotiation (P7/T2) the JS client cannot read connection.connectionId,
         /// so the hub is the source of truth (E2E bug found by T1).
         /// </summary>
-        public async Task<string> Join(string username)
+        /// <summary>
+        /// Joins a lobby room and returns the server-side connection id.
+        /// N9: SignalR group membership scopes all room traffic.
+        /// </summary>
+        public async Task<string> Join(string username, string room)
         {
+            room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim() is { Length: <= 32 } r ? r : "Main";
+
             try
             {
                 // Add the new user
                 var joined = await _registry.TryAddUserAsync(new User
                 {
                     Username = username,
-                    ConnectionId = Context.ConnectionId
+                    ConnectionId = Context.ConnectionId,
+                    Room = room,
                 });
 
                 if (!joined)
@@ -68,11 +75,14 @@ namespace WowzaSample.Hubs
                 }
 
                 Joins.Add(1);
-                _logger.LogDebug("Join: {Username} {ConnectionId}", username, Context.ConnectionId);
+                _logger.LogDebug("Join: {Username} {ConnectionId} room {Room}", username, Context.ConnectionId, room);
+
+                // N9: join the SignalR group BEFORE the delta stream continues.
+                await Groups.AddToGroupAsync(Context.ConnectionId, room);
 
                 // D1: the lobby moves via deltas; give THIS client one authoritative
-                // full list (it missed every prior delta).
-                await Clients.Caller.updateUserList(await _registry.GetUserListSnapshotAsync());
+                // full list of ITS ROOM (it missed every prior delta).
+                await Clients.Caller.updateUserList(await _registry.GetUserListSnapshotAsync(room));
                 SendUserListUpdate();
 
                 return Context.ConnectionId;
@@ -144,7 +154,8 @@ namespace WowzaSample.Hubs
             {
                 // M1 (mesh): dialing a busy user joins their call — provided the
                 // caller is free and the join is accepted by the registry.
-                if (callingUser is not null && !await _registry.IsInCallAsync(callingUser.ConnectionId))
+                if (callingUser is not null && callingUser.Room == targetUser.Room
+                    && !await _registry.IsInCallAsync(callingUser.ConnectionId))
                 {
                     var others = await _registry.JoinCallAsync(callingUser, targetUser.ConnectionId);
                     if (others is not null)
@@ -163,6 +174,13 @@ namespace WowzaSample.Hubs
                 }
 
                 await Clients.Caller.callDeclined(targetUser, string.Format("{0} is already in a call.", targetUser.Username));
+                return;
+            }
+
+            // N9: cross-room dialing is invisible — treat the target as gone.
+            if (callingUser is not null && callingUser.Room != targetUser.Room)
+            {
+                await Clients.Caller.callDeclined(targetUser, "The user you called is in a different room.");
                 return;
             }
 

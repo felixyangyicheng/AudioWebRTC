@@ -9,6 +9,9 @@ public class User
 
     /// <summary>Server-computed flag: true while this user is in an active UserCall.</summary>
     public bool InCall { get; set; }
+
+    /// <summary>N9: lobby room; users only see and dial members of their own room.</summary>
+    public string Room { get; set; } = "Main";
 }
 
 /// <summary>An active call between (two or more) users.</summary>

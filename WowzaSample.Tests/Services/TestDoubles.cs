@@ -99,9 +99,9 @@ internal sealed class FakeSignaling : ISignaling
     public event Func<string, Task>? OnReconnected;
     public event Func<string, Task>? OnDisconnected;
 
-    public Task StartAsync(string hubUrl, string username)
+    public Task StartAsync(string hubUrl, string username, string room = "Main")
     {
-        Calls.Add($"start:{MyConnectionId}:{username}");
+        Calls.Add($"start:{MyConnectionId}:{username}:{room}");
         return Task.CompletedTask;
     }
 

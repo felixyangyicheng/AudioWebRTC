@@ -81,7 +81,7 @@
         }
 
         <div class="well user-list">
-            <h5>Online Users <small>(@Session.Users.Count)</small></h5>
+            <h5>Room @Session.Room — Online Users <small>(@Session.Users.Count)</small></h5>
             @if (Session.Transport != TransportState.Connected)
             {
                 <p class="text-muted">Waiting for connection...</p>
@@ -290,17 +290,18 @@
 
     // ── Username Prompt → Connect ──
 
-    private async Task OnNameSubmitted(string username)
+    private async Task OnNameSubmitted((string Name, string Room) entry)
     {
         _showNamePrompt = false;
-        if (string.IsNullOrWhiteSpace(username))
-            username = "User " + Random.Shared.Next(1000, 9999);
+        var username = string.IsNullOrWhiteSpace(entry.Name)
+            ? "User " + Random.Shared.Next(1000, 9999)
+            : entry.Name.Trim();
+        var room = string.IsNullOrWhiteSpace(entry.Room) ? "Main" : entry.Room.Trim();
 
-        username = username.Trim();
         _myDisplayName = username;
 
         var hubUrl = Nav.ToAbsoluteUri("/Hubs/WebRTCHub").AbsoluteUri;
-        await Session.StartAsync(hubUrl, username);
+        await Session.StartAsync(hubUrl, username, room);
 
         // N7: restore the locally persisted transcript for this display name.
         try

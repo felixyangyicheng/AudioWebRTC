@@ -62,6 +62,8 @@ public sealed class CallSession : IAsyncDisposable
     public event Func<ChatLine, Task>? ChatReceived;
     // CDR: recent completed calls, loaded once after connecting.
     public IReadOnlyList<CallSummary> RecentCalls { get; private set; } = [];
+    // N9: the lobby room this session joined.
+    public string Room { get; private set; } = "Main";
     // W1: whether the local mic is being published to Wowza (WHIP).
     public bool PublishingToWowza { get; private set; }
     // N6: live per-leg quality, refreshed every 5 s while in a call.
@@ -95,7 +97,7 @@ public sealed class CallSession : IAsyncDisposable
     // ── Lifecycle ──
 
     /// <summary>Acquire the microphone and connect to the signaling hub.</summary>
-    public async Task StartAsync(string hubUrl, string username)
+    public async Task StartAsync(string hubUrl, string username, string room = "Main")
     {
         try
         {
@@ -106,7 +108,8 @@ public sealed class CallSession : IAsyncDisposable
 
             SetTransport(TransportState.Initializing, "Connecting to signaling server...");
             WireSignalingEvents();
-            await _signaling.StartAsync(hubUrl, username);
+            Room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim();
+            await _signaling.StartAsync(hubUrl, username, Room);
 
             SetTransport(TransportState.Connected, $"Connected as {username}");
             Phase = CallPhase.Idle;

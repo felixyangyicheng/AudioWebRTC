@@ -55,10 +55,10 @@ function ensureMessagePack() {
     return msgpackLoaded;
 }
 
-/** Connect to the hub, wire callbacks and join as username. Resolves to the connection id. */
-export async function start(hubUrl, ref, username) {
+/** Connect to the hub, wire callbacks and join as username in room (N9). Resolves to the connection id. */
+export async function start(hubUrl, ref, username, room) {
     dotNetRef = ref;
-    restartParams = { hubUrl, username };
+    restartParams = { hubUrl, username, room: room || "Main" };
     stopRequested = false;
     reconnectAttempts = 0;
 
@@ -124,7 +124,7 @@ export async function start(hubUrl, ref, username) {
     console.log("Signaling: Connected, joining as " + username);
     // Join returns the authoritative connection id — under skipNegotiation the
     // client's connection.connectionId is undefined (E2E bug found by T1).
-    const connectionId = await connection.invoke("Join", username);
+    const connectionId = await connection.invoke("Join", username, restartParams.room);
 
     // C1: heartbeat so Redis presence/call TTLs survive an idle lobby session.
     clearInterval(touchTimer);
@@ -155,7 +155,7 @@ function scheduleColdReconnect() {
 
     setTimeout(() => {
         if (stopRequested || !restartParams) return;
-        start(restartParams.hubUrl, dotNetRef, restartParams.username)
+        start(restartParams.hubUrl, dotNetRef, restartParams.username, restartParams.room)
             .then((connectionId) =>
                 dotNetRef.invokeMethodAsync("OnReconnected", connectionId || ""))
             .catch((err) => {

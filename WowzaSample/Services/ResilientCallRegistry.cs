@@ -88,8 +88,8 @@ public sealed class ResilientCallRegistry : ICallRegistry
         => GuardVoid(nameof(RemoveUserAsync), () => _inner.RemoveUserAsync(connectionId));
     public ValueTask<User?> FindUserAsync(string connectionId)
         => InvokeAsync(nameof(FindUserAsync), () => _inner.FindUserAsync(connectionId));
-    public ValueTask<List<User>> GetUserListSnapshotAsync()
-        => InvokeAsync(nameof(GetUserListSnapshotAsync), () => _inner.GetUserListSnapshotAsync());
+    public ValueTask<List<User>> GetUserListSnapshotAsync(string? room = null)
+        => InvokeAsync(nameof(GetUserListSnapshotAsync), () => _inner.GetUserListSnapshotAsync(room));
     public ValueTask<bool> IsInCallAsync(string connectionId)
         => InvokeAsync(nameof(IsInCallAsync), () => _inner.IsInCallAsync(connectionId));
     public ValueTask<bool> AreInSameCallAsync(string a, string b)

@@ -29,7 +29,8 @@ public interface ISignaling : IAsyncDisposable
     event Func<string, Task>? OnReconnected;
     event Func<string, Task>? OnDisconnected;
 
-    Task StartAsync(string hubUrl, string username);
+    /// <summary>N9: join a named lobby room (default Main).</summary>
+    Task StartAsync(string hubUrl, string username, string room = "Main");
     Task CallUserAsync(string targetConnectionId);
     Task AnswerCallAsync(bool accept, string callerConnectionId);
     Task HangUpAsync();

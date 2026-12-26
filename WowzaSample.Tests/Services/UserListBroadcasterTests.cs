@@ -35,6 +35,8 @@ public class UserListBroadcasterTests
 
         var clientsMock = new Mock<IHubClients<IWebRTCHub>>();
         clientsMock.Setup(c => c.All).Returns(allProxy.Object);
+        // N9: deltas now fan out per room group.
+        clientsMock.Setup(c => c.Group(It.IsAny<string>())).Returns(allProxy.Object);
 
         var hubContextMock = new Mock<IHubContext<WebRTCHub, IWebRTCHub>>();
         hubContextMock.Setup(c => c.Clients).Returns(clientsMock.Object);
