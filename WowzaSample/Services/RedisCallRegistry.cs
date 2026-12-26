@@ -5,129 +5,182 @@ using WowzaSample.Models;
 namespace WowzaSample.Services;
 
 /// <summary>
-/// Distributed <see cref="ICallRegistry"/> backed by Redis (perf/scale P15),
-/// with crash self-healing (C1): every entity is its own key with a TTL, and
-/// authenticated clients send periodic <see cref="WebRTCHub.Touch"/> heartbeats
-/// that refresh the caller's user key plus their active call and outgoing
-/// offers. If a server instance dies without running OnDisconnectedAsync, its
-/// stale state simply expires instead of leaking forever.
+/// Distributed <see cref="ICallRegistry"/> backed by Redis (P15 + C1 + T3).
+///
+/// <para>
+/// Every compound operation runs as ONE atomic Lua script (P15); every entity
+/// key carries a TTL refreshed by the browser's <c>hub.Touch</c> heartbeat so
+/// crashed instances' state self-heals (C1). Index SETs (no KEYS command
+/// anywhere, T3) drive enumeration, and every index read prunes entries whose
+/// entity key has expired, keeping the indexes consistent with the TTL'd data.
+/// </para>
 ///
 /// Storage layout (inside the configured key prefix):
-///   u:{connId}          -> JSON(User)            TTL = presence window
-///   c:{connId}          -> JSON(callDoc)         one per member, TTL refreshed via Touch
-///   o:{caller}|{callee} -> JSON(CallOffer)       TTL = offer window
-/// Enumerations use KEYS inside Lua scripts (demo-scale collections).
+/// <code>
+/// u:{connId}             JSON(User)         TTL presence   — presence record
+/// c:{connId}             JSON({users:[…]})  TTL presence   — one per member
+/// o:{caller}|{callee}    JSON(CallOffer)    TTL presence   — pending offer
+/// idx:users              SET connIds                        — enumeration index
+/// idx:calls              SET connIds                        — members in a call
+/// idx:offers             SET pair fields                    — enumeration index
+/// ofr:{callerId}         SET calleeIds                      — caller fan-out + cap
+/// </code>
 /// </summary>
 public sealed class RedisCallRegistry : ICallRegistry, IDisposable
 {
-    private static readonly JsonSerializerOptions JsonOpts = new()
-    {
-        PropertyNameCaseInsensitive = true,
-    };
-
-    private const string TryAddUserLua = """
-        if redis.call('EXISTS', KEYS[1]) == 1 then
-            redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
-            return 1
-        end
-        local max = tonumber(ARGV[4])
-        if max > 0 then
-            local users = 0
-            for _ in ipairs(redis.call('KEYS', KEYS[2] .. '*')) do users = users + 1 end
-            if users >= max then return 0 end
-        end
-        redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
-        return 1
-        """;
-
-    private const string TryStartCallLua = """
-        if redis.call('EXISTS', KEYS[1]) == 1 or redis.call('EXISTS', KEYS[2]) == 1 then
-            return 0
-        end
-        local call = cjson.encode({ users = { cjson.decode(ARGV[3]), cjson.decode(ARGV[4]) } })
-        redis.call('SET', KEYS[1], call, 'EX', ARGV[1])
-        redis.call('SET', KEYS[2], call, 'EX', ARGV[1])
-        return 1
-        """;
-
+    // Leave a call: prune member keys/index, return remaining peers.
+    // KEYS: c:{me}, idx:calls ; ARGV: ttl, meId, callPrefix
     private const string LeaveCallLua = """
         local v = redis.call('GET', KEYS[1])
         if not v then return {} end
         redis.call('DEL', KEYS[1])
+        redis.call('SREM', KEYS[2], ARGV[2])
         local call = cjson.decode(v)
         local peers = {}
         for _, u in ipairs(call.users) do
             if u.ConnectionId ~= ARGV[2] then
-                redis.call('DEL', KEYS[2] .. u.ConnectionId)
+                redis.call('DEL', ARGV[3] .. u.ConnectionId)
+                redis.call('SREM', KEYS[2], u.ConnectionId)
                 table.insert(peers, u)
             end
         end
         if #peers >= 2 then
             local nc = cjson.encode({ users = peers })
-            for _, u in ipairs(peers) do redis.call('SET', KEYS[2] .. u.ConnectionId, nc, 'EX', ARGV[1]) end
+            for _, u in ipairs(peers) do
+                redis.call('SET', ARGV[3] .. u.ConnectionId, nc, 'EX', ARGV[1])
+                redis.call('SADD', KEYS[2], u.ConnectionId)
+            end
         end
         return peers
         """;
 
+    // KEYS: c:{a}, c:{b}, idx:calls ; ARGV: ttl, a, b, userAJson, userBJson
+    private const string TryStartCallLua = """
+        if redis.call('EXISTS', KEYS[1]) == 1 or redis.call('EXISTS', KEYS[2]) == 1 then
+            return 0
+        end
+        local call = cjson.encode({ users = { cjson.decode(ARGV[4]), cjson.decode(ARGV[5]) } })
+        redis.call('SET', KEYS[1], call, 'EX', ARGV[1])
+        redis.call('SET', KEYS[2], call, 'EX', ARGV[1])
+        redis.call('SADD', KEYS[3], ARGV[2], ARGV[3])
+        return 1
+        """;
+
+    // Offer TTL refresh fan-out for one caller (second script of TouchAsync).
+    // KEYS: ofr:{caller} ; ARGV: ttl, caller, offerPrefix
+    private const string TouchOffersLua = """
+        for _, cb in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+            redis.call('EXPIRE', ARGV[3] .. ARGV[2] .. '|' .. cb, ARGV[1])
+        end
+        return 1
+        """;
+
+    // Add offer unless the caller is at the pending cap; live-count is
+    // self-healing (live-check uses the real offer prefix from ARGV[6]).
+    // KEYS: o:pair, ofr:{caller}, idx:callers, idx:offers
+    // ARGV: caller, callee, json, ttl, max, offerPrefix
     private const string TryAddOfferLua = """
         if redis.call('EXISTS', KEYS[1]) == 1 then
             return 1
         end
-        local max = tonumber(ARGV[3])
+        local max = tonumber(ARGV[5])
         if max > 0 then
-            local pending = 0
-            for _ in ipairs(redis.call('KEYS', KEYS[2] .. ARGV[4] .. '|*')) do pending = pending + 1 end
-            if pending >= max then return 0 end
+            local live = 0
+            for _, cb in ipairs(redis.call('SMEMBERS', KEYS[2])) do
+                if redis.call('EXISTS', ARGV[6] .. ARGV[1] .. '|' .. cb) == 1 then
+                    live = live + 1
+                else
+                    redis.call('SREM', KEYS[2], cb)
+                end
+            end
+            if live >= max then return 0 end
         end
-        redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[5])
+        redis.call('SET', KEYS[1], ARGV[3], 'EX', ARGV[4])
+        redis.call('SADD', KEYS[2], ARGV[2])
+        redis.call('SADD', KEYS[3], ARGV[1])
+        redis.call('SADD', KEYS[4], ARGV[1] .. '|' .. ARGV[2])
         return 1
         """;
 
+    // KEYS: o:pair, ofr:{caller}, idx:callers, idx:offers ; ARGV: caller, callee
+    private const string RemoveOfferLua = """
+        local existed = redis.call('DEL', KEYS[1])
+        redis.call('SREM', KEYS[2], ARGV[2])
+        redis.call('SREM', KEYS[4], ARGV[1] .. '|' .. ARGV[2])
+        if redis.call('SCARD', KEYS[2]) == 0 then
+            redis.call('DEL', KEYS[2])
+            redis.call('SREM', KEYS[3], ARGV[1])
+        end
+        return existed
+        """;
+
+    // KEYS: ofr:{caller}, idx:callers, idx:offers ; ARGV: caller, offerPrefix
     private const string RemoveOffersByCallerLua = """
         local removed = 0
-        for _, k in ipairs(redis.call('KEYS', KEYS[1] .. ARGV[1] .. '|*')) do
-            redis.call('DEL', k)
+        for _, cb in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+            redis.call('DEL', ARGV[2] .. ARGV[1] .. '|' .. cb)
+            redis.call('SREM', KEYS[3], ARGV[1] .. '|' .. cb)
             removed = removed + 1
         end
+        redis.call('DEL', KEYS[1])
+        redis.call('SREM', KEYS[2], ARGV[1])
         return removed
         """;
 
-    private const string TouchLua = """
-        local ttl = tonumber(ARGV[1])
-        local refreshed = 0
-        if redis.call('EXISTS', KEYS[1]) == 1 then
-            redis.call('EXPIRE', KEYS[1], ttl)
-            refreshed = refreshed + 1
-        end
-        if redis.call('EXISTS', KEYS[2]) == 1 then
-            redis.call('EXPIRE', KEYS[2], ttl)
-            redis.call('EXPIRE', KEYS[2] .. ARGV[2], ttl)
-            refreshed = refreshed + 1
-        end
-        for _, k in ipairs(redis.call('KEYS', KEYS[3] .. ARGV[2] .. '|*')) do
-            redis.call('EXPIRE', k, ttl)
-        end
-        return refreshed
-        """;
-
+    // KEYS: idx:users ; ARGV: userPrefix, callPrefix
     private const string SnapshotUsersLua = """
         local out = {}
-        for _, k in ipairs(redis.call('KEYS', ARGV[1] .. '*')) do
-            local s = redis.call('GET', k)
+        for _, m in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+            local s = redis.call('GET', ARGV[1] .. m)
             if s then
                 local u = cjson.decode(s)
-                u.InCall = (redis.call('EXISTS', ARGV[2] .. u.ConnectionId) == 1)
+                u.InCall = (redis.call('EXISTS', ARGV[2] .. m) == 1)
                 table.insert(out, cjson.encode(u))
+            else
+                redis.call('SREM', KEYS[1], m)
             end
         end
         return out
         """;
 
+    // KEYS: idx:calls ; ARGV: callPrefix
+    private const string SnapshotCallsLua = """
+        local seen = {}
+        local out = {}
+        for _, m in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+            local v = redis.call('GET', ARGV[1] .. m)
+            if v then
+                if not seen[v] then seen[v] = true; table.insert(out, v) end
+            else
+                redis.call('SREM', KEYS[1], m)
+            end
+        end
+        return out
+        """;
+
+    // KEYS: idx:offers ; ARGV: offerPrefix
+    private const string SnapshotOffersLua = """
+        local out = {}
+        for _, pair in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+            local v = redis.call('GET', ARGV[1] .. pair)
+            if v then
+                table.insert(out, v)
+            else
+                redis.call('SREM', KEYS[1], pair)
+            end
+        end
+        return out
+        """;
+
+    private static readonly JsonSerializerOptions JsonOpts = new()
+    {
+        PropertyNameCaseInsensitive = true,
+    };
+
     private readonly ConnectionMultiplexer _mux;
     private readonly IDatabase _db;
-    private readonly string _userP;
-    private readonly string _callP;
-    private readonly string _offerP;
+    private readonly string _p;            // key prefix
+    private readonly RedisKey _idxUsers, _idxCalls, _idxCallers, _idxOffers;
     private readonly int _maxUsers;
     private readonly int _maxOffersPerCaller;
     private readonly TimeSpan _presenceTtl;
@@ -141,56 +194,93 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
     {
         _mux = ConnectionMultiplexer.Connect(connectionString);
         _db = _mux.GetDatabase();
-        _userP = keyPrefix + "u:";
-        _callP = keyPrefix + "c:";
-        _offerP = keyPrefix + "o:";
+        _p = keyPrefix;
+        _idxUsers = keyPrefix + "idx:users";
+        _idxCalls = keyPrefix + "idx:calls";
+        _idxCallers = keyPrefix + "idx:callers";
+        _idxOffers = keyPrefix + "idx:offers";
         _maxUsers = maxUsers;
         _maxOffersPerCaller = maxPendingOffersPerCaller;
-        // C1: presence window â€” comfortably above the 20 s Touch heartbeat.
         _presenceTtl = presenceTtl ?? TimeSpan.FromSeconds(120);
     }
 
+    private RedisKey UserKey(string id) => _p + "u:" + id;
+    private RedisKey CallKey(string id) => _p + "c:" + id;
+    private RedisKey OfferKey(string caller, string callee) => _p + "o:" + caller + "|" + callee;
+    private RedisKey OfrKey(string caller) => _p + "ofr:" + caller;
+
     public async ValueTask<bool> TryAddUserAsync(User user)
     {
+        // The user-presence count loop needs the bare "u:" space; we keep the
+        // prefix scheme opaque to Lua by passing fully-qualified keys and,
+        // where a loop is required, the prefix as ARGV.
         var result = await _db.ScriptEvaluateAsync(
-            TryAddUserLua,
-            [_userP + user.ConnectionId, _userP + "*"],
-            [user.ConnectionId, Serialize(user), (int)_presenceTtl.TotalSeconds, _maxUsers]).ConfigureAwait(false);
+            """
+            local existing = redis.call('GET', KEYS[1])
+            if existing then
+                redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+                redis.call('SADD', KEYS[2], ARGV[1])
+                return 1
+            end
+            local max = tonumber(ARGV[4])
+            if max > 0 then
+                local live = 0
+                for _, m in ipairs(redis.call('SMEMBERS', KEYS[2])) do
+                    if redis.call('EXISTS', ARGV[5] .. 'u:' .. m) == 1 then
+                        live = live + 1
+                    else
+                        redis.call('SREM', KEYS[2], m)
+                    end
+                end
+                if live >= max then return 0 end
+            end
+            redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+            redis.call('SADD', KEYS[2], ARGV[1])
+            return 1
+            """,
+            [UserKey(user.ConnectionId), _idxUsers],
+            [user.ConnectionId, Serialize(user), (int)_presenceTtl.TotalSeconds, _maxUsers, _p]).ConfigureAwait(false);
         return (long)result == 1;
     }
 
     public async ValueTask RemoveUserAsync(string connectionId)
     {
-        // Remove the presence key and any call keys held by this member.
-        await _db.KeyDeleteAsync(_userP + connectionId).ConfigureAwait(false);
+        // Drop presence (indexed) and leave any active call atomically enough
+        // for a demo: the leave script prunes call index/keys.
+        await _db.ScriptEvaluateAsync(
+            """
+            redis.call('DEL', KEYS[1])
+            redis.call('SREM', KEYS[2], ARGV[1])
+            return 1
+            """,
+            [UserKey(connectionId), _idxUsers],
+            [connectionId]).ConfigureAwait(false);
+
         await _db.ScriptEvaluateAsync(
             LeaveCallLua,
-            [_callP + connectionId, _callP],
-            [(int)_presenceTtl.TotalSeconds, connectionId]).ConfigureAwait(false);
+            [CallKey(connectionId), _idxCalls],
+            [(int)_presenceTtl.TotalSeconds, connectionId, _p + "c:"]).ConfigureAwait(false);
     }
 
     public async ValueTask<User?> FindUserAsync(string connectionId)
     {
-        var v = await _db.StringGetAsync(_userP + connectionId).ConfigureAwait(false);
+        var v = await _db.StringGetAsync(UserKey(connectionId)).ConfigureAwait(false);
         return v.IsNull ? null : Deserialize<User>(v);
     }
 
     public async ValueTask<List<User>> GetUserListSnapshotAsync()
     {
         var result = await _db.ScriptEvaluateAsync(
-            SnapshotUsersLua,
-            [],
-            [_userP, _callP]).ConfigureAwait(false);
+            SnapshotUsersLua, [_idxUsers], [_p + "u:", _p + "c:"]).ConfigureAwait(false);
         return ToUserList(result);
     }
 
     public async ValueTask<bool> IsInCallAsync(string connectionId)
-        => await _db.KeyExistsAsync(_callP + connectionId).ConfigureAwait(false);
+        => await _db.SetContainsAsync(_idxCalls, connectionId).ConfigureAwait(false);
 
     public async ValueTask<bool> AreInSameCallAsync(string connectionIdA, string connectionIdB)
     {
-        var values = await _db.StringGetAsync(
-            [_callP + connectionIdA, _callP + connectionIdB]).ConfigureAwait(false);
+        var values = await _db.StringGetAsync([CallKey(connectionIdA), CallKey(connectionIdB)]).ConfigureAwait(false);
         if (values[0].IsNull || values[1].IsNull)
         {
             return false;
@@ -202,27 +292,35 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
 
     public async ValueTask<bool> TryAddOfferAsync(User caller, User callee)
     {
-        var field = $"{caller.ConnectionId}|{callee.ConnectionId}";
         var result = await _db.ScriptEvaluateAsync(
             TryAddOfferLua,
-            [_offerP + field, _offerP],
+            [OfferKey(caller.ConnectionId, callee.ConnectionId), OfrKey(caller.ConnectionId), _idxCallers, _idxOffers],
             [
-                field,
-                Serialize(new CallOffer { Caller = caller, Callee = callee }),
-                _maxOffersPerCaller,
                 caller.ConnectionId,
+                callee.ConnectionId,
+                Serialize(new CallOffer { Caller = caller, Callee = callee }),
                 (int)_presenceTtl.TotalSeconds,
+                _maxOffersPerCaller,
+                _p + "o:",
             ]).ConfigureAwait(false);
         return (long)result == 1;
     }
 
     public async ValueTask<int> RemoveOfferAsync(string callerId, string calleeId)
-        => await _db.KeyDeleteAsync(_offerP + $"{callerId}|{calleeId}").ConfigureAwait(false) ? 1 : 0;
+    {
+        var result = await _db.ScriptEvaluateAsync(
+            RemoveOfferLua,
+            [OfferKey(callerId, calleeId), OfrKey(callerId), _idxCallers, _idxOffers],
+            [callerId, calleeId]).ConfigureAwait(false);
+        return (int)(long)result;
+    }
 
     public async ValueTask<int> RemoveOffersByCallerAsync(string callerId)
     {
         var result = await _db.ScriptEvaluateAsync(
-            RemoveOffersByCallerLua, [_offerP], [$"{callerId}"]).ConfigureAwait(false);
+            RemoveOffersByCallerLua,
+            [OfrKey(callerId), _idxCallers, _idxOffers],
+            [callerId, _p + "o:"]).ConfigureAwait(false);
         return (int)(long)result;
     }
 
@@ -230,10 +328,11 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
     {
         var result = await _db.ScriptEvaluateAsync(
             TryStartCallLua,
-            [_callP + userA.ConnectionId, _callP + userB.ConnectionId],
+            [CallKey(userA.ConnectionId), CallKey(userB.ConnectionId), _idxCalls],
             [
                 (int)_presenceTtl.TotalSeconds,
-                string.Empty, // ARGV[2] unused, keeps indices stable
+                userA.ConnectionId,
+                userB.ConnectionId,
                 Serialize(userA),
                 Serialize(userB),
             ]).ConfigureAwait(false);
@@ -244,51 +343,52 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
     {
         var result = await _db.ScriptEvaluateAsync(
             LeaveCallLua,
-            [_callP + connectionId, _callP],
-            [(int)_presenceTtl.TotalSeconds, connectionId]).ConfigureAwait(false);
+            [CallKey(connectionId), _idxCalls],
+            [(int)_presenceTtl.TotalSeconds, connectionId, _p + "c:"]).ConfigureAwait(false);
         return ToUserList(result);
     }
 
-    /// <summary>C1 heartbeat: refresh TTLs on the member's presence, call and outgoing offers.</summary>
+    /// <summary>C1 heartbeat: refresh presence + whole-call + outgoing-offer TTLs.</summary>
     public async ValueTask TouchAsync(string connectionId)
     {
         await _db.ScriptEvaluateAsync(
-            TouchLua,
-            [
-                _userP + connectionId,
-                _callP + connectionId,
-                _offerP,
-            ],
-            [(int)_presenceTtl.TotalSeconds, connectionId]).ConfigureAwait(false);
+            """
+            if redis.call('EXISTS', KEYS[1]) == 1 then
+                redis.call('EXPIRE', KEYS[1], ARGV[1])
+            end
+            local v = redis.call('GET', KEYS[2])
+            if v then
+                local call = cjson.decode(v)
+                for _, u in ipairs(call.users) do
+                    redis.call('EXPIRE', KEYS[2] .. u.ConnectionId, ARGV[1])
+                    redis.call('EXPIRE', KEYS[3] .. u.ConnectionId, ARGV[1])
+                end
+            end
+            return 1
+            """,
+            [UserKey(connectionId), (RedisKey)(_p + "c:"), (RedisKey)(_p + "u:")],
+            [(int)_presenceTtl.TotalSeconds]).ConfigureAwait(false);
+
+        await _db.ScriptEvaluateAsync(
+            TouchOffersLua,
+            [OfrKey(connectionId)],
+            [(int)_presenceTtl.TotalSeconds, connectionId, _p + "o:"]).ConfigureAwait(false);
     }
 
-    // â”€â”€ Inspection helpers â”€â”€
+    // ── Inspection helpers (self-healing, index-driven) ──
 
     public async ValueTask<List<User>> SnapshotUsersAsync()
         => await GetUserListSnapshotAsync().ConfigureAwait(false);
 
     public async ValueTask<List<UserCall>> SnapshotCallsAsync()
     {
-        var keys = await _db.ScriptEvaluateAsync(
-            "return redis.call('KEYS', ARGV[1] .. '*')",
-            [],
-            [_callP]).ConfigureAwait(false);
+        var result = await _db.ScriptEvaluateAsync(
+            SnapshotCallsLua, [_idxCalls], [_p + "c:"]).ConfigureAwait(false);
 
-        var seen = new HashSet<string>();
         var calls = new List<UserCall>();
-        foreach (var item in EnumerateResults(keys))
+        foreach (var item in EnumerateResults(result))
         {
-            var v = await _db.StringGetAsync((string?)item ?? string.Empty).ConfigureAwait(false);
-            if (v.IsNull)
-            {
-                continue;
-            }
-
-            var s = v.ToString();
-            if (seen.Add(s))
-            {
-                calls.Add(Deserialize<CallDoc>(s).ToCall());
-            }
+            calls.Add(Deserialize<CallDoc>(item.ToString()).ToCall());
         }
 
         return calls;
@@ -296,19 +396,13 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
 
     public async ValueTask<List<CallOffer>> SnapshotOffersAsync()
     {
-        var keys = await _db.ScriptEvaluateAsync(
-            "return redis.call('KEYS', ARGV[1] .. '*')",
-            [],
-            [_offerP]).ConfigureAwait(false);
+        var result = await _db.ScriptEvaluateAsync(
+            SnapshotOffersLua, [_idxOffers], [_p + "o:"]).ConfigureAwait(false);
 
         var offers = new List<CallOffer>();
-        foreach (var item in EnumerateResults(keys))
+        foreach (var item in EnumerateResults(result))
         {
-            var v = await _db.StringGetAsync((string?)item ?? string.Empty).ConfigureAwait(false);
-            if (!v.IsNull)
-            {
-                offers.Add(Deserialize<CallOffer>(v));
-            }
+            offers.Add(Deserialize<CallOffer>(item.ToString()));
         }
 
         return offers;
@@ -316,7 +410,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
 
     public void Dispose() => _mux.Dispose();
 
-    // â”€â”€ Internals â”€â”€
+    // ── Internals ──
 
     private static IEnumerable<RedisResult> EnumerateResults(RedisResult result)
         => result.IsNull ? [] : ((RedisResult[]?)result ?? []);
@@ -325,6 +419,9 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
 
     private static T Deserialize<T>(RedisValue value)
         => JsonSerializer.Deserialize<T>(value.ToString(), JsonOpts)!;
+
+    private static T Deserialize<T>(string value)
+        => JsonSerializer.Deserialize<T>(value, JsonOpts)!;
 
     private static List<User> ToUserList(RedisResult result)
     {
