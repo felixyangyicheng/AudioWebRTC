@@ -27,6 +27,14 @@ public interface IWebRTCHub
     /// <summary>Sent to the callee when someone dials them.</summary>
     Task incomingCall(User caller);
 
+    // M1 (mesh): dialing a busy user joins their call instead of being declined.
+
+    /// <summary>Sent to each existing member when a new participant joins the call.</summary>
+    Task callJoined(User joiner);
+
+    /// <summary>Sent to a joiner with the members they must set up peers with.</summary>
+    Task callStarted(List<User> members);
+
     /// <summary>Sent to the original caller when the callee accepts.</summary>
     Task callAccepted(User user);
 

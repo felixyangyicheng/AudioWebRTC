@@ -155,6 +155,66 @@ public abstract class CallRegistryBehaviorTests
         Assert.NotNull(await r.FindUserAsync("a"));
     });
 
+    // ── M1 mesh: JoinCall ──
+
+    [Fact]
+    public Task JoinCall_AddsThirdMemberAndReturnsOthers() => RunAsync(async r =>
+    {
+        Assert.True(await r.TryStartCallAsync(U("Alice", "a"), U("Bob", "b")));
+
+        var others = await r.JoinCallAsync(U("Carol", "c"), "a");
+
+        Assert.NotNull(others);
+        Assert.Equal(2, others!.Count); // Alice + Bob, never the joiner
+        Assert.DoesNotContain(others, u => u.ConnectionId == "c");
+        Assert.True(await r.IsInCallAsync("c"));
+        Assert.True(await r.AreInSameCallAsync("c", "b"));
+    });
+
+    [Fact]
+    public Task JoinCall_RejectsBusyJoinerAndMissingCall() => RunAsync(async r =>
+    {
+        Assert.True(await r.TryStartCallAsync(U("Alice", "a"), U("Bob", "b")));
+        Assert.True(await r.TryStartCallAsync(U("Carol", "c"), U("Dave", "d")));
+
+        Assert.Null(await r.JoinCallAsync(U("Carol", "c"), "a")); // c already in another call
+        Assert.Null(await r.JoinCallAsync(U("Eve", "e"), "zzz"));  // no such call
+    });
+
+    [Fact]
+    public Task JoinCall_IsIdempotent() => RunAsync(async r =>
+    {
+        Assert.True(await r.TryStartCallAsync(U("Alice", "a"), U("Bob", "b")));
+
+        var first = await r.JoinCallAsync(U("Carol", "c"), "a");
+        var again = await r.JoinCallAsync(U("Carol", "c"), "a");
+
+        Assert.NotNull(first);
+        Assert.Equal(2, first!.Count);
+        Assert.NotNull(again);
+        Assert.Equal(2, again!.Count); // no duplicate membership
+        Assert.Single(
+            (await r.SnapshotCallsAsync()).SelectMany(c => c.Users),
+            u => u.ConnectionId == "c");
+    });
+
+    [Fact]
+    public Task MeshCall_LeaveKeepsCallAliveForRemainingMembers() => RunAsync(async r =>
+    {
+        Assert.True(await r.TryStartCallAsync(U("Alice", "a"), U("Bob", "b")));
+        Assert.NotNull(await r.JoinCallAsync(U("Carol", "c"), "a"));
+
+        var peers = await r.LeaveCallAsync("a");
+
+        Assert.Equal(2, peers.Count); // bob + carol remain in a live call
+        Assert.True(await r.IsInCallAsync("b"));
+        Assert.True(await r.AreInSameCallAsync("b", "c"));
+
+        var remaining = await r.LeaveCallAsync("b");
+        Assert.Single(remaining); // only carol left → call torn down
+        Assert.False(await r.IsInCallAsync("c"));
+    });
+
     // ── S3 capacity guards ──
 
     [Fact]

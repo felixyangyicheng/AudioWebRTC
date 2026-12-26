@@ -39,6 +39,14 @@ public interface ICallRegistry
     /// <summary>Atomic busy-check + call creation; false when either party is busy.</summary>
     ValueTask<bool> TryStartCallAsync(User userA, User userB);
 
+    /// <summary>
+    /// M1 (mesh): atomically adds <paramref name="joiner"/> to the existing call of
+    /// <paramref name="existingMemberId"/>. Returns the OTHER members (excluding the
+    /// joiner), or null when that member is not in a call. Idempotent: a joiner who
+    /// is already a member gets the same list without duplicating.
+    /// </summary>
+    ValueTask<List<User>?> JoinCallAsync(User joiner, string existingMemberId);
+
     /// <summary>Atomically removes the user from their call; returns remaining peers.</summary>
     ValueTask<List<User>> LeaveCallAsync(string connectionId);
 

@@ -167,6 +167,7 @@ public class WebRTCHubTests
         b.AddUser("Alice", CallerId);
         b.AddUser("Bob", TargetId);
         b.AddCall(TargetId, "someone-else");
+        b.AddCall(CallerId, "someone-own"); // M1: caller also busy → cannot join
         var hub = b.Build();
 
         await hub.CallUser(TargetId);
@@ -177,6 +178,38 @@ public class WebRTCHubTests
                 It.IsAny<User>(),
                 It.Is<string>(msg => msg.Contains("already in a call"))),
             Times.Once);
+    }
+
+    // ────────────────────────────── M1 mesh join ──────────────────────────────
+
+    [Fact]
+    public async Task CallUser_WhenTargetBusyAndCallerFree_JoinsTheCall()
+    {
+        var b = CreateHub(CallerId);
+        b.AddUser("Alice", CallerId);
+        b.AddUser("Bob", TargetId);
+        b.AddUser("Charlie", "conn-charlie");
+        b.AddCall(TargetId, "conn-charlie"); // Bob + Charlie in a call
+        var hub = b.Build();
+
+        await hub.CallUser(TargetId);
+
+        // Registry: Alice merged into the call
+        var call = Assert.Single(b.Registry.SnapshotCalls());
+        Assert.Contains(call.Users, u => u.ConnectionId == CallerId);
+
+        // Existing members notified…
+        b.ClientProxies[TargetId].Verify(p => p.callJoined(It.Is<User>(u => u.ConnectionId == CallerId)), Times.Once);
+        b.ClientProxies["conn-charlie"].Verify(p => p.callJoined(It.Is<User>(u => u.ConnectionId == CallerId)), Times.Once);
+
+        // …and the joiner learns whom to set up peers with.
+        b.CallerProxy.Verify(
+            p => p.callStarted(It.Is<List<User>>(m => m.Count == 2 &&
+                m.Exists(u => u.ConnectionId == TargetId) &&
+                m.Exists(u => u.ConnectionId == "conn-charlie"))),
+            Times.Once);
+
+        b.BroadcasterMock.Verify(x => x.NotifyChanged(), Times.AtLeastOnce);
     }
 
     [Fact]

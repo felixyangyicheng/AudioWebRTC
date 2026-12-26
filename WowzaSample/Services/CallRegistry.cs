@@ -168,6 +168,35 @@ public sealed class CallRegistry : ICallRegistry
         }
     }
 
+    /// <summary>M1 (mesh): atomically add a free user to an existing call.</summary>
+    public List<User>? JoinCall(User joiner, string existingMemberId)
+    {
+        lock (_gate)
+        {
+            if (!_callIndex.TryGetValue(existingMemberId, out var call))
+            {
+                return null;
+            }
+
+            if (!_callIndex.ContainsKey(joiner.ConnectionId))
+            {
+                call.Users.Add(joiner);
+                _callIndex[joiner.ConnectionId] = call;
+            }
+            else if (call.Users.Exists(u => u.ConnectionId == joiner.ConnectionId))
+            {
+                // already a member (idempotent re-join)
+            }
+            else
+            {
+                // joiner busy in a DIFFERENT call — cannot merge
+                return null;
+            }
+
+            return call.Users.Where(u => u.ConnectionId != joiner.ConnectionId).ToList();
+        }
+    }
+
     /// <summary>
     /// Removes the user from their active call and returns the peers that remain
     /// in it. The call itself is dropped when fewer than two users are left.
@@ -238,6 +267,7 @@ public sealed class CallRegistry : ICallRegistry
     ValueTask<int> ICallRegistry.RemoveOfferAsync(string callerId, string calleeId) => new(RemoveOffer(callerId, calleeId));
     ValueTask<int> ICallRegistry.RemoveOffersByCallerAsync(string callerId) => new(RemoveOffersByCaller(callerId));
     ValueTask<bool> ICallRegistry.TryStartCallAsync(User userA, User userB) => new(TryStartCall(userA, userB));
+    ValueTask<List<User>?> ICallRegistry.JoinCallAsync(User joiner, string existingMemberId) => new(JoinCall(joiner, existingMemberId));
     ValueTask<List<User>> ICallRegistry.LeaveCallAsync(string connectionId) => new(LeaveCall(connectionId));
     ValueTask ICallRegistry.TouchAsync(string connectionId) => default; // no TTL in-process (C1)
     ValueTask<List<User>> ICallRegistry.SnapshotUsersAsync() => new(SnapshotUsers());

@@ -128,6 +128,25 @@ namespace WowzaSample.Hubs
             // And that they aren't already in a call
             if (await _registry.IsInCallAsync(targetUser.ConnectionId))
             {
+                // M1 (mesh): dialing a busy user joins their call — provided the
+                // caller is free and the join is accepted by the registry.
+                if (callingUser is not null && !await _registry.IsInCallAsync(callingUser.ConnectionId))
+                {
+                    var others = await _registry.JoinCallAsync(callingUser, targetUser.ConnectionId);
+                    if (others is not null)
+                    {
+                        foreach (var member in others)
+                        {
+                            await Clients.Client(member.ConnectionId).callJoined(callingUser);
+                        }
+
+                        await Clients.Caller.callStarted(others);
+                        _logger.LogDebug("JoinCall: {Joiner} -> call of {Member}", callingUser.ConnectionId, targetUser.ConnectionId);
+                        SendUserListUpdate();
+                        return;
+                    }
+                }
+
                 await Clients.Caller.callDeclined(targetUser, string.Format("{0} is already in a call.", targetUser.Username));
                 return;
             }

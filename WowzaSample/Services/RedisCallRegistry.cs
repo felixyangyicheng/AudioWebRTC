@@ -353,6 +353,54 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
         return ToUserList(result);
     }
 
+    // M1 (mesh): join an existing member's call atomically.
+    // KEYS: c:{existing}, idx:calls ; ARGV: ttl, joinerId, joinerJson, callPrefix
+    // Returns the encoded array of OTHER members, or "BUSY"/"NOCALL".
+    private const string JoinCallLua = """
+        local v = redis.call('GET', KEYS[1])
+        if not v then return 'NOCALL' end
+        if redis.call('EXISTS', ARGV[4] .. ARGV[2]) == 1 then return 'BUSY' end
+        local call = cjson.decode(v)
+        local others = {}
+        local already = false
+        for _, u in ipairs(call.users) do
+            if u.ConnectionId == ARGV[2] then already = true end
+            if u.ConnectionId ~= ARGV[2] then table.insert(others, u) end
+        end
+        if not already then
+            table.insert(call.users, cjson.decode(ARGV[3]))
+            local nc = cjson.encode(call)
+            for _, u in ipairs(call.users) do
+                redis.call('SET', ARGV[4] .. u.ConnectionId, nc, 'EX', ARGV[1])
+                redis.call('SADD', KEYS[2], u.ConnectionId)
+            end
+        end
+        return cjson.encode(others)
+        """;
+
+    public async ValueTask<List<User>?> JoinCallAsync(User joiner, string existingMemberId)
+    {
+        var result = await _db.ScriptEvaluateAsync(
+            JoinCallLua,
+            [CallKey(existingMemberId), _idxCalls],
+            [
+                (int)_presenceTtl.TotalSeconds,
+                joiner.ConnectionId,
+                Serialize(joiner),
+                _p + "c:",
+            ]).ConfigureAwait(false);
+
+        if (result.IsNull)
+        {
+            return null;
+        }
+
+        var raw = (string?)result;
+        return raw is null or "NOCALL" or "BUSY"
+            ? null
+            : JsonSerializer.Deserialize<List<User>>(raw, JsonOpts);
+    }
+
     /// <summary>C1 heartbeat: refresh presence + whole-call + outgoing-offer TTLs.</summary>
     public async ValueTask TouchAsync(string connectionId)
     {
