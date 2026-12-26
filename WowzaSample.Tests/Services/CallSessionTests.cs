@@ -485,6 +485,70 @@ public class CallSessionTests
         }
     }
 
+    // ────────────────────────── C1: DataChannel chat ──────────────────────────
+
+    [Fact]
+    public async Task SendChat_BroadcastsToAllPartnersAndEchoesLocally()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseCallStarted(
+            [
+                Peer(),
+                new User { Username = "Carol", ConnectionId = "conn-charlie" },
+            ]);
+
+            await session.SendChatAsync("hello mesh");
+
+            Assert.Contains($"chat:{PeerId}:hello mesh", media.Calls);
+            Assert.Contains("chat:conn-charlie:hello mesh", media.Calls);
+            Assert.Single(session.Chat);
+            Assert.Equal("hello mesh", session.Chat[0].Text);
+            Assert.DoesNotContain("signal:hello", signaling.Calls); // never via the hub
+        }
+    }
+
+    [Fact]
+    public async Task ReceiveChat_LandsInTheTranscriptWithSenderName()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await media.RaiseChat(PeerId, "hey alice");
+
+            Assert.Single(session.Chat);
+            Assert.Equal("Bob", session.Chat[0].SenderName);
+            Assert.Equal("hey alice", session.Chat[0].Text);
+        }
+    }
+
+    [Fact]
+    public async Task SendChat_IgnoresEmptyOversizedAndIdle()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.SendChatAsync("while idle"); // must be ignored
+
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await session.SendChatAsync("   ");
+            await session.SendChatAsync(new string('x', 500));
+
+            Assert.Empty(session.Chat);
+            Assert.DoesNotContain(media.Calls, c => c.StartsWith("chat:"));
+        }
+    }
+
     [Fact]
     public async Task RingTimeout_NoAnswer_AutoHangsUpAndWarns()
     {

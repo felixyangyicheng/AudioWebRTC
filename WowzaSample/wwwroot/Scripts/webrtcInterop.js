@@ -17,7 +17,45 @@ const state = {
     pendingCandidates: {},
     // T1 E2E: offer-collision bookkeeping (who initiated the current SDP round).
     initiating: {},
+    // C1: per-partner "chat" DataChannels (P2P text, never touches the hub).
+    channels: {},
+    // Lines sent before the channel reaches "open" are queued and flushed.
+    chatQueue: {},
 };
+
+function bindChatChannel(partnerId, channel) {
+    state.channels[partnerId] = channel;
+    // Debug surface for E2E diagnostics.
+    window.__chatState = window.__chatState || {};
+    window.__chatState[partnerId] = channel.readyState;
+    channel.onstatechange = () => { window.__chatState[partnerId] = channel.readyState; };
+    window.__pcDump = () => {
+        const out = {};
+        for (const [id, pc] of Object.entries(state.connections)) {
+            out[id] = {
+                conn: pc.connectionState,
+                ice: pc.iceConnectionState,
+                sig: pc.signalingState,
+                remote: pc.remoteDescription ? pc.remoteDescription.type : "none",
+                local: pc.localDescription ? pc.localDescription.type : "none",
+            };
+        }
+        return out;
+    };
+    channel.onopen = () => {
+        const queued = state.chatQueue[partnerId];
+        delete state.chatQueue[partnerId];
+        if (queued) {
+            queued.forEach((text) => { try { channel.send(text); } catch (e) { /* ignore */ } });
+        }
+    };
+    channel.onmessage = (ev) => {
+        if (state.dotNetRef) {
+            state.dotNetRef.invokeMethodAsync("OnChat", partnerId, String(ev.data));
+        }
+    };
+    channel.onclose = () => { delete state.channels[partnerId]; };
+}
 
 // Peer connection config — TURN from server-rendered appConfig, STUN defaults.
 // Resolved lazily: window.appConfig is set by App.razor before the circuit starts.
@@ -42,20 +80,32 @@ function peerConfig() {
     const NON_TRICKLE_GATHER_TIMEOUT_MS = 1500;
     const gatherWaiters = {};
 
-    function isNonTrickle() {
+function isNonTrickle() {
     return !!(window.appConfig && window.appConfig.nonTrickle === true);
+}
+
+// Perfect negotiation shared step: generate the local description (offer or
+// answer), optionally wait for ICE gathering (P12), relay it to .NET.
+async function setLocalAndRelay(pc, partnerId) {
+    await pc.setLocalDescription();
+    await waitForIceGathering(pc, partnerId);
+    if (state.dotNetRef) {
+        state.dotNetRef.invokeMethodAsync(
+            "OnLocalDescription", partnerId, JSON.stringify(pc.localDescription));
     }
+}
 
 function makeRemarkable(pc, partnerId, polite) {
     pc.onnegotiationneeded = async () => {
+        // Deterministic single-initiator negotiation (T1/M2): ONLY the
+        // impolite side (caller / joiner) initiates offers — it already owns
+        // the chat DataChannel, so the first SDP carries audio + application
+        // m-lines together. The polite side answers and never re-offers,
+        // which removes glare AND m-line reordering races entirely.
+        if (polite) return;
         try {
             state.initiating[partnerId] = polite;
-            await pc.setLocalDescription();
-            await waitForIceGathering(pc, partnerId); // P12 no-op in trickle mode
-            if (state.dotNetRef) {
-                state.dotNetRef.invokeMethodAsync(
-                    "OnLocalDescription", partnerId, JSON.stringify(pc.localDescription));
-            }
+            await setLocalAndRelay(pc, partnerId);
         } catch (e) {
             console.warn("WebRTC: negotiation failed for " + partnerId, e);
         }
@@ -81,6 +131,13 @@ function makeRemarkable(pc, partnerId, polite) {
 
     pc.onconnectionstatechange = () => {
         console.log("WebRTC: connection state for " + partnerId + ": " + pc.connectionState);
+        window.__connState = window.__connState || {};
+        window.__connState[partnerId] = {
+            conn: pc.connectionState,
+            ice: pc.iceConnectionState,
+            sig: pc.signalingState,
+            remote: pc.remoteDescription ? pc.remoteDescription.type : "none",
+        };
         if (state.dotNetRef) {
             state.dotNetRef.invokeMethodAsync("OnPeerState", partnerId, pc.connectionState);
         }
@@ -228,7 +285,13 @@ export function stopRingtone() {
 // on collision), the answering side is polite (rolls back its own offer).
 export function createPeerConnection(partnerId, polite) {
     if (state.connections[partnerId]) {
-        console.log("WebRTC: Connection already exists for " + partnerId);
+        // The role may be (re)asserted by the session after an early signal
+        // created the pc with a default — latest explicit role wins.
+        state.polite = state.polite || {};
+        if (state.polite[partnerId] !== !!polite) {
+            console.log("WebRTC: role updated for " + partnerId + " polite=" + !!polite);
+        }
+        state.polite[partnerId] = !!polite;
         return;
     }
 
@@ -290,7 +353,37 @@ export function createPeerConnection(partnerId, polite) {
     // ICE candidates, negotiation-needed and connection state → .NET.
     makeRemarkable(pc, partnerId, !!polite);
 
+    // C1: the impolite side creates the chat channel BEFORE the first offer so
+    // both m-lines ride the initial negotiation; the polite side receives it.
+    if (!polite) {
+        bindChatChannel(partnerId, pc.createDataChannel("chat"));
+    } else {
+        pc.ondatachannel = (evt) => bindChatChannel(partnerId, evt.channel);
+    }
+
     console.log("WebRTC: Created peer connection for " + partnerId);
+}
+
+/** Send a chat line to one partner over its DataChannel; false if not open. */
+export function sendChat(partnerId, text) {
+    const ch = state.channels[partnerId];
+    if (ch && ch.readyState === "open") {
+        ch.send(text);
+        return true;
+    }
+    if (ch && ch.readyState === "connecting") {
+        // Queue: flushed by onopen.
+        const queue = state.chatQueue[partnerId] || (state.chatQueue[partnerId] = []);
+        queue.push(text);
+        return true;
+    }
+    return false;
+}
+
+/** True while the chat channel to a partner is open. */
+export function chatReady(partnerId) {
+    const ch = state.channels[partnerId];
+    return !!ch && ch.readyState === "open";
 }
 
 /** Create an SDP offer */
@@ -321,13 +414,16 @@ export async function setRemoteDescription(partnerId, sdpJson) {
     if (desc.type === "offer") {
         if (pc.signalingState === "stable") {
             await pc.setRemoteDescription(new RTCSessionDescription(desc));
-            // An answer will be produced and relayed by onnegotiationneeded.
+            // Perfect negotiation: the offer RECEIVER must answer immediately —
+            // setRemoteDescription alone does NOT fire onnegotiationneeded.
+            await setLocalAndRelay(pc, partnerId);
             return;
         }
         // Toggling offer (collision): only the polite peer rolls back.
         if (pc.signalingState === "have-local-offer" && state.polite[partnerId]) {
             await pc.setLocalDescription({ type: "rollback" });
             await pc.setRemoteDescription(new RTCSessionDescription(desc));
+            await setLocalAndRelay(pc, partnerId);
             return;
         }
         if (pc.signalingState !== "have-remote-offer") {
@@ -337,6 +433,12 @@ export async function setRemoteDescription(partnerId, sdpJson) {
         }
         // Already answering an offer; ignore the extra one (perfect negotiation).
         console.warn("WebRTC: ignoring offer while answering for " + partnerId);
+        return;
+    }
+
+    // answer while stable: already answered (or a late duplicate) — ignore.
+    if (desc.type === "answer" && pc.signalingState === "stable") {
+        console.warn("WebRTC: ignoring answer while stable for " + partnerId);
         return;
     }
 
@@ -376,6 +478,7 @@ export function closeConnection(partnerId) {
         console.log("WebRTC: Closed connection for " + partnerId);
     }
     delete state.pendingCandidates[partnerId];
+    delete state.channels[partnerId];
 
     const audio = document.querySelector('audio[data-partner="' + partnerId + '"]');
     if (audio) {

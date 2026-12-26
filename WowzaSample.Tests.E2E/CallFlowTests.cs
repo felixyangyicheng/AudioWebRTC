@@ -34,6 +34,10 @@ public class CallFlowTests
             [
                 "--use-fake-ui-for-media-stream",
                 "--use-fake-device-for-media-stream",
+                // Chromium hides host candidates behind mDNS .local names; two
+                // instances on one machine frequently cannot resolve each other
+                // (ICE would never connect) — publish real loopback IPs instead.
+                "--disable-features=WebRtcHideLocalIpsWithMdns",
             ],
         });
         return (playwright, browser);
@@ -120,6 +124,31 @@ public class CallFlowTests
             {
                 await page.Locator(".connection-bar.connected").WaitForAsync();
                 await page.Locator(".call-timer").WaitForAsync(new() { Timeout = 20_000 });
+            }
+
+            // C1: P2P DataChannel chat — alice types, bob receives without hub traffic.
+            await alice.Locator("input[aria-label='Chat message']").FillAsync("hello bob");
+            await alice.GetByRole(AriaRole.Button, new() { Name = "Send" }).ClickAsync();
+            try
+            {
+                await bob.Locator(".chat-message .chat-body", new() { HasText = "hello bob" })
+                    .WaitForAsync(new() { Timeout = 20_000 });
+            }
+            catch
+            {
+                string Dump(IPage p)
+                {
+                    var pc = p.EvaluateAsync<string>(
+                        "() => JSON.stringify(window.__pcDump ? window.__pcDump() : {})").GetAwaiter().GetResult();
+                    var chat = p.EvaluateAsync<string>(
+                        "() => JSON.stringify(window.__chatState || {})").GetAwaiter().GetResult();
+                    var toasts = string.Join("|", p.Locator(".toast-item").AllTextContentsAsync().GetAwaiter().GetResult());
+                    return $"pc={pc} chat={chat} toasts=[{toasts}]";
+                }
+
+                _output.WriteLine("ALICE: " + Dump(alice));
+                _output.WriteLine("BOB  : " + Dump(bob));
+                throw;
             }
 
             // Alice hangs up; Bob's lobby frees up.

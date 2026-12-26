@@ -30,6 +30,10 @@ public sealed class CallSession : IAsyncDisposable
     private bool _wired;
     private CancellationTokenSource? _ringCts;
     private readonly TimeSpan _ringTimeout;
+    // T1/M2: our perfect-negotiation role per partner (true = polite).
+    // Recorded when the call direction is decided — BEFORE any signal can
+    // arrive — so a stray early OnSignalReceived cannot default the role.
+    private readonly Dictionary<string, bool> _peerPolite = [];
 
     public CallSession(IMediaBridge media, ISignaling signaling, ToastService toast,
         TimeSpan? ringTimeout = null)
@@ -53,6 +57,9 @@ public sealed class CallSession : IAsyncDisposable
     public User? Partner => Partners.Count > 0 ? Partners[0] : null;
     public bool Muted { get; private set; }
     public bool RtcConnected { get; private set; }
+    // C1: in-call text chat carried over the P2P DataChannels (never the hub).
+    public IReadOnlyList<ChatLine> Chat { get; private set; } = [];
+    public event Func<ChatLine, Task>? ChatReceived;
     /// <summary>UTC instant the active call started (null when idle). The 1s
     /// duration ticker lives in the CallTimer component so ticking never
     /// re-renders the whole page over the circuit.</summary>
@@ -121,6 +128,7 @@ public sealed class CallSession : IAsyncDisposable
         Partners = [user];
         Notify();
 
+        _peerPolite[user.ConnectionId] = false; // we dialed → impolite
         await _signaling.CallUserAsync(user.ConnectionId);
         StartRingTimeout();
     }
@@ -142,6 +150,7 @@ public sealed class CallSession : IAsyncDisposable
         Partners = [caller];
         Notify();
 
+        _peerPolite[caller.ConnectionId] = true; // we answered → polite
         await _signaling.AnswerCallAsync(true, caller.ConnectionId);
         // T1: we answered, so WE are the polite peer; the bridge negotiates.
         await StartPeerAsync(caller.ConnectionId, polite: true);
@@ -240,6 +249,7 @@ public sealed class CallSession : IAsyncDisposable
         };
 
         _media.OnPeerState += OnPeerStateAsync;
+        _media.OnChat += OnChatAsync;
 
         // T1: the bridge owns SDP negotiation (perfect negotiation); whatever
         // offer/answer it produces is simply relayed over the hub.
@@ -286,6 +296,39 @@ public sealed class CallSession : IAsyncDisposable
         }
     }
 
+    private Task OnChatAsync(string partnerId, string text)
+    {
+        var name = Partners.FirstOrDefault(p => p.ConnectionId == partnerId)?.Username ?? partnerId;
+        var line = new ChatLine(partnerId, name, text, DateTime.UtcNow);
+        Chat = [.. Chat, line];
+        Notify();
+        ChatReceived?.Invoke(line);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>C1: broadcast one chat line to every partner over their DataChannels.</summary>
+    public async Task SendChatAsync(string text)
+    {
+        if (Phase != CallPhase.InCall)
+        {
+            return;
+        }
+
+        var trimmed = text?.Trim();
+        if (string.IsNullOrEmpty(trimmed) || trimmed.Length > 400)
+        {
+            return;
+        }
+
+        Chat = [.. Chat, new ChatLine(MyConnectionId ?? "", _signaling.MyUsername ?? "me", trimmed, DateTime.UtcNow)];
+        Notify();
+
+        foreach (var partner in Partners)
+        {
+            await _media.SendChatAsync(partner.ConnectionId, trimmed);
+        }
+    }
+
     private async Task OnIncomingCallAsync(User caller)
     {
         _incomingCaller = caller;
@@ -301,6 +344,7 @@ public sealed class CallSession : IAsyncDisposable
         Partners = [acceptingUser];
         Notify();
 
+        _peerPolite[acceptingUser.ConnectionId] = false; // we dialed → impolite
         // T1: we dialed, so we are the impolite peer (our offer wins on collision).
         await StartPeerAsync(acceptingUser.ConnectionId, polite: false);
         CallStartUtc = DateTime.UtcNow;
@@ -317,6 +361,7 @@ public sealed class CallSession : IAsyncDisposable
 
         foreach (var member in members)
         {
+            _peerPolite[member.ConnectionId] = false; // we joined → impolite vs everyone
             await StartPeerAsync(member.ConnectionId, polite: false);
         }
 
@@ -331,6 +376,8 @@ public sealed class CallSession : IAsyncDisposable
         {
             Partners = [.. Partners, joiner];
         }
+
+        _peerPolite[joiner.ConnectionId] = true; // they initiate toward us → we are polite
 
         if (Phase != CallPhase.InCall)
         {
@@ -383,9 +430,10 @@ public sealed class CallSession : IAsyncDisposable
 
     private async Task OnSignalReceivedAsync(User signalingUser, string signal)
     {
-        // T1: ensure the pc exists (created politely by default here; the
-        // dial/accept paths already created it with the real role).
-        await _media.CreatePeerConnectionAsync(signalingUser.ConnectionId, polite: true);
+        // T1/M2: ensure the pc exists with the CORRECT recorded role (an early
+        // signal may arrive before the accept path creates it).
+        var polite = _peerPolite.TryGetValue(signalingUser.ConnectionId, out var p) ? p : true;
+        await _media.CreatePeerConnectionAsync(signalingUser.ConnectionId, polite);
 
         using var doc = JsonDocument.Parse(signal);
         var root = doc.RootElement;
@@ -445,9 +493,11 @@ public sealed class CallSession : IAsyncDisposable
     {
         Phase = CallPhase.Idle;
         Partners = [];
+        Chat = [];
         Muted = false;
         RtcConnected = false;
         CallStartUtc = null;
+        _peerPolite.Clear();
     }
 
     private void StartRingTimeout()

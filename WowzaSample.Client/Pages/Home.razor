@@ -111,6 +111,32 @@
                 </div>
             }
         </div>
+
+        @* C1: in-call text chat over WebRTC DataChannels (peer-to-peer). *@
+        @if (Session.Phase == CallPhase.InCall)
+        {
+            <div class="well chat-panel">
+                <h5>Chat</h5>
+                <div class="chat-log" role="log" aria-live="polite">
+                    @foreach (var line in Session.Chat)
+                    {
+                        <div class="chat-message @(line.SenderConnectionId == Session.MyConnectionId ? "mine" : "")"
+                             data-sender="@line.SenderName">
+                            <strong>@line.SenderName</strong>
+                            <span class="chat-time">@line.AtUtc.ToLocalTime().ToString("HH:mm")</span>
+                            <div class="chat-body">@line.Text</div>
+                        </div>
+                    }
+                </div>
+                <div class="chat-input">
+                    <input type="text" class="form-control" @bind="_chatText" @bind:event="oninput"
+                           placeholder="Type a message…" maxlength="400" @onkeydown="OnChatKey"
+                           aria-label="Chat message" />
+                    <button class="btn btn-primary" @onclick="SendChatClicked"
+                            disabled="@string.IsNullOrWhiteSpace(_chatText)">Send</button>
+                </div>
+            </div>
+        }
     </div>
 </div>
 
@@ -120,6 +146,25 @@
     private bool _showNamePrompt = true;
     private bool _showIncomingDialog;
     private string _incomingCallerName = "";
+    private string _chatText = "";
+
+    // C1: chat panel actions
+    private async Task OnChatKey(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e)
+    {
+        if (e.Key == "Enter")
+        {
+            await SendChatAsync();
+        }
+    }
+
+    private Task SendChatClicked() => SendChatAsync();
+
+    private async Task SendChatAsync()
+    {
+        var text = _chatText;
+        _chatText = "";
+        await Session.SendChatAsync(text);
+    }
 
     private string BarClass => Session.Transport switch
     {

@@ -65,6 +65,14 @@ public interface IMediaBridge : IAsyncDisposable
     Task CloseAllConnectionsAsync();
     Task<bool> ToggleMuteAsync();
 
+    // ── C1: DataChannel chat (P2P, bypasses the hub) ──
+
+    /// <summary>Raised when a chat line arrives from a partner.</summary>
+    event Func<string, string, Task>? OnChat;
+
+    /// <summary>Send one chat line to a partner; false when the channel is not open.</summary>
+    Task<bool> SendChatAsync(string partnerId, string text);
+
     /// <summary>Set the browser tab title (used for incoming-call flashing).</summary>
     Task SetTitleAsync(string title);
 }

@@ -16,6 +16,7 @@ internal sealed class FakeMedia : IMediaBridge
     public event Func<string, string?, Task>? OnIceCandidate;
     public event Func<string, string, Task>? OnPeerState;
     public event Func<string, string, Task>? OnLocalDescription;
+    public event Func<string, string, Task>? OnChat;
 
     public Task InitializeAsync() { Calls.Add("init"); return Task.CompletedTask; }
 
@@ -35,6 +36,15 @@ internal sealed class FakeMedia : IMediaBridge
     public Task CloseAllConnectionsAsync() { Calls.Add("closeAll"); return Task.CompletedTask; }
     public Task<bool> ToggleMuteAsync() { Calls.Add("mute"); return Task.FromResult(true); }
     public Task SetTitleAsync(string title) { Calls.Add($"title:{title}"); return Task.CompletedTask; }
+
+    public Task RaiseChat(string partnerId, string text)
+        => OnChat?.Invoke(partnerId, text) ?? Task.CompletedTask;
+
+    public Task<bool> SendChatAsync(string partnerId, string text)
+    {
+        Calls.Add($"chat:{partnerId}:{text}");
+        return Task.FromResult(true);
+    }
 
     public Task RaiseIce(string partnerId, string? json)
         => OnIceCandidate?.Invoke(partnerId, json) ?? Task.CompletedTask;

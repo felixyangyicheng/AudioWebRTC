@@ -151,6 +151,26 @@ public class WebRTCService : IMediaBridge
             await OnLocalDescription.Invoke(partnerId, descriptionJson);
     }
 
+    // ── C1: chat DataChannel ──
+
+    /// <summary>Fires when a chat line arrives from a partner.</summary>
+    public event Func<string, string, Task>? OnChat;
+
+    /// <summary>Send a chat line to a partner over the P2P DataChannel.</summary>
+    public async Task<bool> SendChatAsync(string partnerId, string text)
+    {
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<bool>("sendChat", partnerId, text);
+    }
+
+    /// <summary>Called by JS when a chat DataChannel receives a message (C1).</summary>
+    [JSInvokable("OnChat")]
+    public async Task OnChatFromJS(string partnerId, string text)
+    {
+        if (OnChat != null)
+            await OnChat.Invoke(partnerId, text);
+    }
+
     // ── Helpers ──
 
     private async ValueTask<IJSObjectReference> ModuleAsync()
