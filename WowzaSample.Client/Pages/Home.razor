@@ -76,14 +76,17 @@
                     @foreach (var user in Session.Users)
                     {
                         var isMe = user.ConnectionId == Session.MyConnectionId;
-                        <li @key="user.ConnectionId" class="user-item @(isMe ? "me" : "")"
-                            @onclick="() => Session.CallAsync(user)"
-                            style="cursor: @(isMe || Session.Phase != CallPhase.Idle ? "default" : "pointer")">
-                            <i class="bi @(isMe || !user.InCall ? "bi-person-fill" : "bi-people-fill")"></i>
-                            @user.Username
-                            <span class="badge @(user.InCall ? "badge-warning" : "badge-success")">
-                                @(isMe ? "Me" : (user.InCall ? "In Call" : "Available"))
-                            </span>
+                        <li @key="user.ConnectionId" class="user-item @(isMe ? "me" : "")">
+                            @* A2: real button semantics — keyboard users can dial too. *@
+                            <button type="button" class="user-item-btn" disabled="@(isMe || Session.Phase != CallPhase.Idle)"
+                                    aria-label="@($"Call {user.Username}")"
+                                    @onclick="() => Session.CallAsync(user)">
+                                <i class="bi @(isMe || !user.InCall ? "bi-person-fill" : "bi-people-fill")" aria-hidden="true"></i>
+                                @user.Username
+                                <span class="badge @(user.InCall ? "badge-warning" : "badge-success")">
+                                    @(isMe ? "Me" : (user.InCall ? "In Call" : "Available"))
+                                </span>
+                            </button>
                         </li>
                     }
                 </ul>

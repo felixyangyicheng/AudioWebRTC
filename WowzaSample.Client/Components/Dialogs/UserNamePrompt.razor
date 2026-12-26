@@ -2,12 +2,14 @@
 
 @if (_visible)
 {
-    <div class="modal" style="display:block; position:fixed; top:0; left:0; width:100%; height:100%; 
+    @* A1: expose as a real modal dialog to assistive tech. *@
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="name-prompt-title"
+         style="display:block; position:fixed; top:0; left:0; width:100%; height:100%;
                 background:rgba(0,0,0,0.5); z-index:10000;">
         <div class="modal-dialog" style="margin-top:15%;">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h4>Welcome to WebRTC Audio Caller</h4>
+                    <h4 id="name-prompt-title">Welcome to WebRTC Audio Caller</h4>
                 </div>
                 <div class="modal-body">
                     <p>Please enter your name to join:</p>

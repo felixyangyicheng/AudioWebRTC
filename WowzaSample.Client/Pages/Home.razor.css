@@ -52,12 +52,28 @@
 .user-list { max-height: 350px; overflow-y: auto; }
 
 .user-item {
-    cursor: pointer;
     padding: 6px 12px;
     border-bottom: 1px solid #eee;
 }
 
-.user-item:hover { background-color: #f5f5f5; }
+.user-item-btn {
+    display: block;
+    width: 100%;
+    text-align: left;
+    border: none;
+    background: none;
+    padding: 0;
+    font: inherit;
+    color: inherit;
+    cursor: pointer;
+}
+
+.user-item-btn:disabled { cursor: default; opacity: .55; }
+
+.user-item-btn:hover:not(:disabled) { background-color: #f5f5f5; }
+
+.user-item-btn:focus-visible { outline: 2px solid #3498db; outline-offset: 1px; }
+
 .user-item.me { font-weight: bold; background: #f9f9f9; }
 .user-item .badge { float: right; margin-top: 2px; }
 

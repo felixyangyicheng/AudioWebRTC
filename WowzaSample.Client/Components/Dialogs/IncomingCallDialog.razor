@@ -2,7 +2,9 @@
 
 @if (_visible)
 {
-    <div class="modal" style="display:block; position:fixed; top:0; left:0; width:100%; height:100%;
+    @* A1: modal semantics + Esc declines the call (keyboard path). *@
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Incoming call"
+         style="display:block; position:fixed; top:0; left:0; width:100%; height:100%;
                 background:rgba(0,0,0,0.5); z-index:10000;">
         <div class="modal-dialog" style="margin-top:15%;">
             <div class="modal-content">
@@ -17,11 +19,11 @@
                     <p class="text-muted">is calling you...</p>
                 </div>
                 <div class="modal-footer">
-                    <button class="btn btn-danger" @onclick="Decline">
-                        <i class="bi bi-telephone-x-fill"></i> Decline
+                    <button class="btn btn-danger" @onclick="Decline" @onkeydown="OnKey">
+                        <i class="bi bi-telephone-x-fill" aria-hidden="true"></i> Decline
                     </button>
-                    <button class="btn btn-success" @onclick="Accept">
-                        <i class="bi bi-telephone-fill"></i> Accept
+                    <button class="btn btn-success" @onclick="Accept" @onkeydown="OnKey" autofocus>
+                        <i class="bi bi-telephone-fill" aria-hidden="true"></i> Accept
                     </button>
                 </div>
             </div>
@@ -51,5 +53,13 @@
     {
         _visible = false;
         await OnResult.InvokeAsync(false);
+    }
+
+    private async Task OnKey(KeyboardEventArgs e)
+    {
+        if (e.Key == "Escape")
+        {
+            await Decline();
+        }
     }
 }
