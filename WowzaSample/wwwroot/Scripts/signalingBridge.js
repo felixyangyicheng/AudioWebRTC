@@ -115,7 +115,9 @@ export async function start(hubUrl, ref, username) {
 
     await connection.start();
     console.log("Signaling: Connected, joining as " + username);
-    await connection.invoke("Join", username);
+    // Join returns the authoritative connection id — under skipNegotiation the
+    // client's connection.connectionId is undefined (E2E bug found by T1).
+    const connectionId = await connection.invoke("Join", username);
 
     // C1: heartbeat so Redis presence/call TTLs survive an idle lobby session.
     clearInterval(touchTimer);
@@ -124,7 +126,7 @@ export async function start(hubUrl, ref, username) {
         catch (e) { /* connection already gone */ }
     }, 20000);
 
-    return connection.connectionId;
+    return connectionId;
 }
 
 /** Invoke a hub method, forwarding extra arguments to the server. */

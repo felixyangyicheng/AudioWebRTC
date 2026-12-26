@@ -15,6 +15,7 @@ internal sealed class FakeMedia : IMediaBridge
 
     public event Func<string, string?, Task>? OnIceCandidate;
     public event Func<string, string, Task>? OnPeerState;
+    public event Func<string, string, Task>? OnLocalDescription;
 
     public Task InitializeAsync() { Calls.Add("init"); return Task.CompletedTask; }
 
@@ -27,9 +28,7 @@ internal sealed class FakeMedia : IMediaBridge
 
     public Task PlayRingtoneAsync() { Calls.Add("ringtone"); return Task.CompletedTask; }
     public Task StopRingtoneAsync() { Calls.Add("stopRingtone"); return Task.CompletedTask; }
-    public Task CreatePeerConnectionAsync(string partnerId) { Calls.Add($"peer:{partnerId}"); return Task.CompletedTask; }
-    public Task<string> CreateOfferAsync(string partnerId) { Calls.Add($"offer:{partnerId}"); return Task.FromResult(OfferJson); }
-    public Task<string> CreateAnswerAsync(string partnerId) { Calls.Add($"answer:{partnerId}"); return Task.FromResult(AnswerJson); }
+    public Task CreatePeerConnectionAsync(string partnerId, bool polite) { Calls.Add($"peer:{partnerId}:{polite}"); return Task.CompletedTask; }
     public Task SetRemoteDescriptionAsync(string partnerId, string sdpJson) { Calls.Add($"setRemote:{partnerId}:{sdpJson}"); return Task.CompletedTask; }
     public Task AddIceCandidateAsync(string partnerId, string? candidateJson) { Calls.Add($"ice:{partnerId}:{candidateJson ?? "<null>"}"); return Task.CompletedTask; }
     public Task CloseAllConnectionsAsync() { Calls.Add("closeAll"); return Task.CompletedTask; }
@@ -41,6 +40,9 @@ internal sealed class FakeMedia : IMediaBridge
 
     public Task RaisePeerState(string partnerId, string state)
         => OnPeerState?.Invoke(partnerId, state) ?? Task.CompletedTask;
+
+    public Task RaiseLocalDescription(string partnerId, string descriptionJson)
+        => OnLocalDescription?.Invoke(partnerId, descriptionJson) ?? Task.CompletedTask;
 
     public ValueTask DisposeAsync() { Calls.Add("dispose-media"); return ValueTask.CompletedTask; }
 }

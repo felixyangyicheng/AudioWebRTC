@@ -22,6 +22,9 @@ public class WebRTCService : IMediaBridge
     /// <summary>Fires when a peer connection changes its connection state (R2).</summary>
     public event Func<string, string, Task>? OnPeerState;
 
+    /// <summary>Fires when the bridge negotiates a new local description (offer/answer) that must be relayed (T1).</summary>
+    public event Func<string, string, Task>? OnLocalDescription;
+
     public WebRTCService(IJSRuntime js)
     {
         _js = js;
@@ -80,27 +83,11 @@ public class WebRTCService : IMediaBridge
         await module.InvokeVoidSafeAsync("stopRingtone");
     }
 
-    /// <summary>Create an RTCPeerConnection for a partner.</summary>
-    public async Task CreatePeerConnectionAsync(string partnerId)
+    /// <summary>Create an RTCPeerConnection for a partner (T1: polite role for perfect negotiation).</summary>
+    public async Task CreatePeerConnectionAsync(string partnerId, bool polite)
     {
         var module = await EnsureInitializedAsync();
-        await module.InvokeVoidSafeAsync("createPeerConnection", partnerId);
-    }
-
-    /// <summary>Create an SDP offer for the partner.</summary>
-    public async Task<string> CreateOfferAsync(string partnerId)
-    {
-        var module = await EnsureInitializedAsync();
-        return await module.InvokeSafeAsync<string>("createOffer", partnerId)
-            ?? throw new InvalidOperationException("JS runtime disconnected while creating offer.");
-    }
-
-    /// <summary>Create an SDP answer for the partner.</summary>
-    public async Task<string> CreateAnswerAsync(string partnerId)
-    {
-        var module = await EnsureInitializedAsync();
-        return await module.InvokeSafeAsync<string>("createAnswer", partnerId)
-            ?? throw new InvalidOperationException("JS runtime disconnected while creating answer.");
+        await module.InvokeVoidSafeAsync("createPeerConnection", partnerId, polite);
     }
 
     /// <summary>Apply the remote SDP description.</summary>
@@ -154,6 +141,14 @@ public class WebRTCService : IMediaBridge
     {
         if (OnPeerState != null)
             await OnPeerState.Invoke(partnerId, state);
+    }
+
+    /// <summary>Called by JS when perfect negotiation produced a new local description (T1); relay it over the hub.</summary>
+    [JSInvokable("OnLocalDescription")]
+    public async Task OnLocalDescriptionFromJS(string partnerId, string descriptionJson)
+    {
+        if (OnLocalDescription != null)
+            await OnLocalDescription.Invoke(partnerId, descriptionJson);
     }
 
     // ── Helpers ──

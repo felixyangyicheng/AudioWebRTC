@@ -25,7 +25,12 @@ namespace WowzaSample.Hubs
             _logger = logger;
         }
 
-        public async Task Join(string username)
+        /// <summary>
+        /// Joins the lobby and returns the server-side connection id — with
+        /// skipNegotiation (P7/T2) the JS client cannot read connection.connectionId,
+        /// so the hub is the source of truth (E2E bug found by T1).
+        /// </summary>
+        public async Task<string> Join(string username)
         {
             // Add the new user
             var joined = await _registry.TryAddUserAsync(new User
@@ -41,13 +46,15 @@ namespace WowzaSample.Hubs
                 await Clients.Caller.callDeclined(
                     new User { Username = username, ConnectionId = Context.ConnectionId },
                     "The lobby is full. Please try again later.");
-                return;
+                return Context.ConnectionId;
             }
 
             _logger.LogDebug("Join: {Username} {ConnectionId}", username, Context.ConnectionId);
 
             // Send down the new list to all clients
             SendUserListUpdate();
+
+            return Context.ConnectionId;
         }
 
         public override async Task OnDisconnectedAsync(Exception? exception)

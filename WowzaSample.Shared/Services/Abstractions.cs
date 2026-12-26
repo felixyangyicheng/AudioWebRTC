@@ -40,13 +40,16 @@ public interface IMediaBridge : IAsyncDisposable
     /// "new|connecting|connected|disconnected|failed|closed".</summary>
     event Func<string, string, Task>? OnPeerState;
 
+    /// <summary>T1: perfect negotiation — the bridge produces SDP offers/answers
+    /// itself (onnegotiationneeded) and hands them to .NET for hub relay.</summary>
+    event Func<string, string, Task>? OnLocalDescription;
+
     Task InitializeAsync();
     Task<string> GetUserMediaAsync();
     Task PlayRingtoneAsync();
     Task StopRingtoneAsync();
-    Task CreatePeerConnectionAsync(string partnerId);
-    Task<string> CreateOfferAsync(string partnerId);
-    Task<string> CreateAnswerAsync(string partnerId);
+    /// <param name="polite">Perfect-negotiation role: answering side polite=true, caller false.</param>
+    Task CreatePeerConnectionAsync(string partnerId, bool polite);
     Task SetRemoteDescriptionAsync(string partnerId, string sdpJson);
     Task AddIceCandidateAsync(string partnerId, string? candidateJson);
     Task CloseAllConnectionsAsync();

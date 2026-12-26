@@ -140,7 +140,8 @@ public sealed class CallSession : IAsyncDisposable
         Notify();
 
         await _signaling.AnswerCallAsync(true, caller.ConnectionId);
-        await StartPeerAndOfferAsync(caller.ConnectionId);
+        // T1: we answered, so WE are the polite peer; the bridge negotiates.
+        await StartPeerAsync(caller.ConnectionId, polite: true);
         CallStartUtc = DateTime.UtcNow;
         CancelRingTimeout();
     }
@@ -207,6 +208,11 @@ public sealed class CallSession : IAsyncDisposable
         };
 
         _media.OnPeerState += OnPeerStateAsync;
+
+        // T1: the bridge owns SDP negotiation (perfect negotiation); whatever
+        // offer/answer it produces is simply relayed over the hub.
+        _media.OnLocalDescription += async (partnerId, descriptionJson) =>
+            await _signaling.SendSignalAsync(descriptionJson, partnerId);
     }
 
     // R2: the media plane (WebRTC) is the ground truth for a live call —
@@ -251,7 +257,8 @@ public sealed class CallSession : IAsyncDisposable
         Partner = acceptingUser;
         Notify();
 
-        await StartPeerAndOfferAsync(acceptingUser.ConnectionId);
+        // T1: we dialed, so we are the impolite peer (our offer wins on collision).
+        await StartPeerAsync(acceptingUser.ConnectionId, polite: false);
         CallStartUtc = DateTime.UtcNow;
         CancelRingTimeout();
     }
@@ -279,24 +286,25 @@ public sealed class CallSession : IAsyncDisposable
 
     private async Task OnSignalReceivedAsync(User signalingUser, string signal)
     {
-        await _media.CreatePeerConnectionAsync(signalingUser.ConnectionId);
+        // T1: ensure the pc exists (created politely by default here; the
+        // dial/accept paths already created it with the real role).
+        await _media.CreatePeerConnectionAsync(signalingUser.ConnectionId, polite: true);
 
         using var doc = JsonDocument.Parse(signal);
         var root = doc.RootElement;
 
-        if (root.TryGetProperty("sdp", out var sdp))
+        // T1 E2E fix: the wire format for SDP frames is the RTCSessionDescription
+        // JSON itself, {"type":"offer"|"answer","sdp":"…"} (MVC-era code wrapped
+        // it in an extra {"sdp": …} envelope that the Blazor sender never used).
+        if (root.TryGetProperty("type", out var type) &&
+            root.TryGetProperty("sdp", out _) &&
+            type.ValueKind == JsonValueKind.String)
         {
-            // One parse only: hand the raw SDP object to the bridge and inspect its type.
-            var sdpJson = sdp.GetRawText();
-            await _media.SetRemoteDescriptionAsync(signalingUser.ConnectionId, sdpJson);
+            await _media.SetRemoteDescriptionAsync(signalingUser.ConnectionId, signal);
 
-            if (sdp.TryGetProperty("type", out var type) && type.GetString() == "offer")
-            {
-                var answer = await _media.CreateAnswerAsync(signalingUser.ConnectionId);
-                await _signaling.SendSignalAsync(answer, signalingUser.ConnectionId);
-            }
-
-            // SDP exchange complete → WebRTC is connecting
+            // T1: no explicit CreateAnswer here — the bridge's
+            // onnegotiationneeded generates the answer and OnLocalDescription
+            // relays it back over the hub. SDP applied → connecting.
             RtcConnected = true;
             Notify();
         }
@@ -319,12 +327,8 @@ public sealed class CallSession : IAsyncDisposable
 
     // ── Helpers ──
 
-    private async Task StartPeerAndOfferAsync(string partnerId)
-    {
-        await _media.CreatePeerConnectionAsync(partnerId);
-        var offer = await _media.CreateOfferAsync(partnerId);
-        await _signaling.SendSignalAsync(offer, partnerId);
-    }
+    private Task StartPeerAsync(string partnerId, bool polite)
+        => _media.CreatePeerConnectionAsync(partnerId, polite);
 
     private void OnTransportLost(string message, TransportState state)
     {

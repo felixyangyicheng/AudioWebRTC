@@ -147,7 +147,7 @@ public class CallSessionTests
     }
 
     [Fact]
-    public async Task AcceptIncoming_AnswersAndSendsOffer()
+    public async Task AcceptIncoming_AnswersAndCreatesPolitePeer()
     {
         var (session, media, signaling, _) = CreateSession();
         await using (session)
@@ -167,9 +167,12 @@ public class CallSessionTests
             Assert.Equal(CallPhase.InCall, session.Phase);
             Assert.NotNull(session.CallStartUtc);
             Assert.Contains($"AnswerCall:True:{PeerId}", signaling.Calls);
-            Assert.Contains($"peer:{PeerId}", media.Calls);
-            Assert.Contains($"signal:{media.OfferJson}:{PeerId}", signaling.Calls);
+            Assert.Contains($"peer:{PeerId}:True", media.Calls); // answering side = polite (T1)
             Assert.Contains($"title:{CallSession.DefaultTitle}", media.Calls);
+
+            // T1: descriptions produced by the bridge's negotiation are relayed verbatim.
+            await media.RaiseLocalDescription(PeerId, """{"type":"answer","sdp":"v=0-x"}""");
+            Assert.Contains("""signal:{"type":"answer","sdp":"v=0-x"}:conn-peer""", signaling.Calls);
         }
     }
 
@@ -191,7 +194,7 @@ public class CallSessionTests
     }
 
     [Fact]
-    public async Task OnCallAccepted_AsCaller_EntersCallAndSendsOffer()
+    public async Task OnCallAccepted_AsCaller_EntersCallAndCreatesImpolitePeer()
     {
         var (session, media, signaling, _) = CreateSession();
         await using (session)
@@ -202,8 +205,11 @@ public class CallSessionTests
             await signaling.RaiseAccepted(Peer());
 
             Assert.Equal(CallPhase.InCall, session.Phase);
-            Assert.Contains($"peer:{PeerId}", media.Calls);
+            Assert.Contains($"peer:{PeerId}:False", media.Calls); // dialing side = impolite (T1)
             Assert.NotNull(session.CallStartUtc);
+
+            // Our negotiated offer is relayed over the hub.
+            await media.RaiseLocalDescription(PeerId, media.OfferJson);
             Assert.Contains($"signal:{media.OfferJson}:{PeerId}", signaling.Calls);
         }
     }
@@ -273,12 +279,31 @@ public class CallSessionTests
         {
             await session.StartAsync("/hub", "alice");
 
-            var sdp = """{"sdp":{"type":"offer","sdp":"v=0-fake"},"candidate":null}""";
-            await signaling.RaiseSignal(Peer(), sdp);
+            // Wire format = the RTCSessionDescription JSON itself (T1 fix).
+            var offer = """{"type":"offer","sdp":"v=0-fake"}""";
+            await signaling.RaiseSignal(Peer(), offer);
 
-            var expectedRemote = """{"type":"offer","sdp":"v=0-fake"}""";
-            Assert.Contains($"setRemote:{PeerId}:{expectedRemote}", media.Calls);
-            Assert.Contains($"signal:{media.AnswerJson}:{PeerId}", signaling.Calls);
+            Assert.Contains($"setRemote:{PeerId}:{offer}", media.Calls);
+            // T1: .NET no longer answers explicitly; the bridge's
+            // onnegotiationneeded raises OnLocalDescription which gets relayed.
+            Assert.DoesNotContain($"signal:{media.AnswerJson}:{PeerId}", signaling.Calls);
+            Assert.True(session.RtcConnected);
+        }
+    }
+
+    [Fact]
+    public async Task OnSignalReceived_Answer_SetsRemoteWithoutAnsweringBack()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+
+            var answer = """{"type":"answer","sdp":"v=0-fake"}""";
+            await signaling.RaiseSignal(Peer(), answer);
+
+            Assert.Contains($"setRemote:{PeerId}:{answer}", media.Calls);
+            Assert.DoesNotContain(signaling.Calls, c => c.StartsWith($"signal:{media.AnswerJson}"));
             Assert.True(session.RtcConnected);
         }
     }

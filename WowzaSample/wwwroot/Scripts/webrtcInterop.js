@@ -15,6 +15,8 @@ const state = {
     // (a real trickle race) are queued here and flushed on creation, instead
     // of being silently dropped.
     pendingCandidates: {},
+    // T1 E2E: offer-collision bookkeeping (who initiated the current SDP round).
+    initiating: {},
 };
 
 // Peer connection config — TURN from server-rendered appConfig, STUN defaults.
@@ -31,17 +33,58 @@ function peerConfig() {
     return { iceServers: servers };
 }
 
-// Perf P12: with window.appConfig.nonTrickle = true, ICE candidates are NOT
-// relayed one-by-one over the hub; instead createOffer/createAnswer wait
-// (bounded) for gathering to finish, so the full candidate set rides inside
-// the SDP — one hub round-trip per side instead of one per candidate.
-// Trade-off: connection setup is delayed by the gathering time (usually
-// 100–800 ms on good networks; the wait is capped below).
-const NON_TRICKLE_GATHER_TIMEOUT_MS = 1500;
-const gatherWaiters = {};
+    // Perf P12: with window.appConfig.nonTrickle = true, ICE candidates are NOT
+    // relayed one-by-one over the hub; instead createOffer/createAnswer wait
+    // (bounded) for gathering to finish, so the full candidate set rides inside
+    // the SDP — one hub round-trip per side instead of one per candidate.
+    // Trade-off: connection setup is delayed by the gathering time (usually
+    // 100–800 ms on good networks; the wait is capped below).
+    const NON_TRICKLE_GATHER_TIMEOUT_MS = 1500;
+    const gatherWaiters = {};
 
-function isNonTrickle() {
+    function isNonTrickle() {
     return !!(window.appConfig && window.appConfig.nonTrickle === true);
+    }
+
+function makeRemarkable(pc, partnerId, polite) {
+    pc.onnegotiationneeded = async () => {
+        try {
+            state.initiating[partnerId] = polite;
+            await pc.setLocalDescription();
+            await waitForIceGathering(pc, partnerId); // P12 no-op in trickle mode
+            if (state.dotNetRef) {
+                state.dotNetRef.invokeMethodAsync(
+                    "OnLocalDescription", partnerId, JSON.stringify(pc.localDescription));
+            }
+        } catch (e) {
+            console.warn("WebRTC: negotiation failed for " + partnerId, e);
+        }
+    };
+
+    pc.onicecandidate = (evt) => {
+        if (evt.candidate) {
+            if (!isNonTrickle() && state.dotNetRef) {
+                state.dotNetRef.invokeMethodAsync("OnIceCandidate", partnerId, JSON.stringify(evt.candidate));
+            }
+        } else {
+            console.log("WebRTC: ICE gathering complete");
+            const waiter = gatherWaiters[partnerId];
+            delete gatherWaiters[partnerId];
+            if (waiter) waiter();
+            // The "end of candidates" marker only matters while trickling;
+            // in nonTrickle mode candidates ride inside the description.
+            if (!isNonTrickle() && state.dotNetRef) {
+                state.dotNetRef.invokeMethodAsync("OnIceCandidate", partnerId, null);
+            }
+        }
+    };
+
+    pc.onconnectionstatechange = () => {
+        console.log("WebRTC: connection state for " + partnerId + ": " + pc.connectionState);
+        if (state.dotNetRef) {
+            state.dotNetRef.invokeMethodAsync("OnPeerState", partnerId, pc.connectionState);
+        }
+    };
 }
 
 function waitForIceGathering(pc, partnerId) {
@@ -181,7 +224,9 @@ export function stopRingtone() {
 // ── Peer Connection ──
 
 /** Create a new RTCPeerConnection for a partner */
-export function createPeerConnection(partnerId) {
+// polite: T1 E2E perfect negotiation — the caller is impolite (its offer wins
+// on collision), the answering side is polite (rolls back its own offer).
+export function createPeerConnection(partnerId, polite) {
     if (state.connections[partnerId]) {
         console.log("WebRTC: Connection already exists for " + partnerId);
         return;
@@ -189,6 +234,8 @@ export function createPeerConnection(partnerId) {
 
     const pc = new RTCPeerConnection(peerConfig());
     state.connections[partnerId] = pc;
+    state.polite = state.polite || {};
+    state.polite[partnerId] = !!polite;
 
     // R1: flush candidates that arrived before this connection existed.
     const queued = state.pendingCandidates[partnerId];
@@ -212,55 +259,38 @@ export function createPeerConnection(partnerId) {
 
         // Perf P8: cap Opus bitrate — voice telephony quality is ~24-32 kbps,
         // default uncapped Opus can push far more across the P2P link.
+        // NOTE (T1 E2E): getParameters() is SYNCHRONOUS in the WebRTC spec
+        // (setParameters is the async one) — do not .then() it.
         const audioSender = pc.getSenders().find((s) => s.track && s.track.kind === "audio");
         if (audioSender && audioSender.getParameters) {
-            audioSender.getParameters()
-                .then((params) => {
-                    if (params.encodings && params.encodings[0]) {
-                        params.encodings[0].maxAudioBitrate = 32000;
-                        return audioSender.setParameters(params);
-                    }
-                })
-                .catch((err) => console.warn("WebRTC: maxAudioBitrate not applied", err));
+            try {
+                const params = audioSender.getParameters();
+                if (params.encodings && params.encodings[0]) {
+                    params.encodings[0].maxAudioBitrate = 32000;
+                    Promise.resolve(audioSender.setParameters(params)).catch((err) =>
+                        console.warn("WebRTC: maxAudioBitrate not applied", err));
+                }
+            } catch (err) {
+                console.warn("WebRTC: maxAudioBitrate not applied", err);
+            }
         }
     }
 
-    // ICE candidate → notify .NET
-    pc.onicecandidate = (evt) => {
-        if (evt.candidate) {
-            if (!isNonTrickle()) {
-                console.log("WebRTC: New ICE candidate");
-                state.dotNetRef.invokeMethodAsync("OnIceCandidate", partnerId, JSON.stringify(evt.candidate));
-            }
-        } else {
-            console.log("WebRTC: ICE gathering complete");
-            const waiter = gatherWaiters[partnerId];
-            delete gatherWaiters[partnerId];
-            if (waiter) waiter();
-            state.dotNetRef.invokeMethodAsync("OnIceCandidate", partnerId, null);
+    // Remote track → attach to audio element
+    pc.ontrack = (evt) => {
+        console.log("WebRTC: Remote track received");
+        const audio = document.querySelector(".audio.partner");
+        if (audio) {
+            audio.srcObject = evt.streams[0];
+            console.log("WebRTC: Attached remote stream to audio element");
         }
     };
 
-        // Remote track → attach to audio element
-        pc.ontrack = (evt) => {
-            console.log("WebRTC: Remote track received");
-            const audio = document.querySelector(".audio.partner");
-            if (audio) {
-                audio.srcObject = evt.streams[0];
-                console.log("WebRTC: Attached remote stream to audio element");
-            }
-        };
+    // ICE candidates, negotiation-needed and connection state → .NET.
+    makeRemarkable(pc, partnerId, !!polite);
 
-        // R2: report peer connection state changes (.NET decides on failure).
-        pc.onconnectionstatechange = () => {
-            console.log("WebRTC: connection state for " + partnerId + ": " + pc.connectionState);
-            if (state.dotNetRef) {
-                state.dotNetRef.invokeMethodAsync("OnPeerState", partnerId, pc.connectionState);
-            }
-        };
-
-        console.log("WebRTC: Created peer connection for " + partnerId);
-    }
+    console.log("WebRTC: Created peer connection for " + partnerId);
+}
 
 /** Create an SDP offer */
 export async function createOffer(partnerId) {
@@ -286,6 +316,29 @@ export async function createAnswer(partnerId) {
 export async function setRemoteDescription(partnerId, sdpJson) {
     const pc = requireConnection(partnerId);
     const desc = JSON.parse(sdpJson);
+
+    if (desc.type === "offer") {
+        if (pc.signalingState === "stable") {
+            await pc.setRemoteDescription(new RTCSessionDescription(desc));
+            // An answer will be produced and relayed by onnegotiationneeded.
+            return;
+        }
+        // Toggling offer (collision): only the polite peer rolls back.
+        if (pc.signalingState === "have-local-offer" && state.polite[partnerId]) {
+            await pc.setLocalDescription({ type: "rollback" });
+            await pc.setRemoteDescription(new RTCSessionDescription(desc));
+            return;
+        }
+        if (pc.signalingState !== "have-remote-offer") {
+            console.warn("WebRTC: ignoring duplicate offer for " + partnerId +
+                " (state: " + pc.signalingState + ")");
+            return;
+        }
+        // Already answering an offer; ignore the extra one (perfect negotiation).
+        console.warn("WebRTC: ignoring offer while answering for " + partnerId);
+        return;
+    }
+
     await pc.setRemoteDescription(new RTCSessionDescription(desc));
     console.log("WebRTC: Remote description set (" + desc.type + ")");
 }

@@ -1,0 +1,143 @@
+using Microsoft.Playwright;
+
+using Xunit;
+using Xunit.Abstractions;
+
+namespace WowzaSample.Tests.E2E;
+
+/// <summary>
+/// T1: end-to-end call flow over the real browser stack — cookie sign-in,
+/// Blazor WASM boot, CSP compliance, MessagePack SignalR bridge, hub lobby
+/// updates, dial → ring → accept → in-call timer → hang up.
+/// </summary>
+[Collection(WebAppCollection.Name)]
+[Trait("Category", "E2E")]
+public class CallFlowTests
+{
+    private readonly WebAppFixture _app;
+    private readonly ITestOutputHelper _output;
+
+    public CallFlowTests(WebAppFixture app, ITestOutputHelper output)
+    {
+        _app = app;
+        _output = output;
+    }
+
+    private static async Task<(IPlaywright Playwright, IBrowser Browser)> LaunchBrowserAsync()
+    {
+        var playwright = await Playwright.CreateAsync();
+        var browser = await playwright.Chromium.LaunchAsync(new BrowserTypeLaunchOptions
+        {
+            Headless = true,
+            // Fake mic + auto-grant permission prompts: getUserMedia works in CI.
+            Args =
+            [
+                "--use-fake-ui-for-media-stream",
+                "--use-fake-device-for-media-stream",
+            ],
+        });
+        return (playwright, browser);
+    }
+
+    private async Task<IPage> SignInAsync(IBrowser browser, string account, List<string> pageErrors)
+    {
+        var page = await browser.NewPageAsync();
+        page.PageError += (_, e) => pageErrors.Add(e);
+        page.Console += (_, msg) => _output.WriteLine($"[{account}] console: {msg.Text}");
+
+        await page.GotoAsync(WebAppFixture.Url + "/login");
+        await page.GetByRole(AriaRole.Button, new() { Name = "Sign in" }).WaitForAsync();
+        await page.Locator("#username").FillAsync(account);
+        await page.GetByRole(AriaRole.Button, new() { Name = "Sign in" }).ClickAsync();
+        await page.WaitForURLAsync(WebAppFixture.Url + "/");
+
+        // WASM boot completes when the interactive boundary renders the prompt.
+        await page.Locator("h4", new() { HasTextString = "Welcome to WebRTC Audio Caller" })
+            .WaitForAsync(new() { Timeout = 45_000 });
+
+        return page;
+    }
+
+    private async Task JoinLobbyAsync(IPage page, string displayName)
+    {
+        await page.Locator("#name-prompt-title").WaitForAsync();
+        await page.Locator("input[placeholder='Your name']").FillAsync(displayName);
+        await page.GetByRole(AriaRole.Button, new() { Name = "Join" }).ClickAsync();
+
+        // Connected banner appears once the hub broadcast lands.
+        try
+        {
+            await page.Locator(".connection-bar.connected").WaitForAsync(new() { Timeout = 30_000 });
+        }
+        catch
+        {
+            var barEl = await page.QuerySelectorAsync(".connection-bar");
+            var bar = barEl is null
+                ? "(no connection bar)"
+                : await barEl.EvaluateAsync<string>("el => el.className + ' :: ' + el.textContent");
+            var toasts = await page.EvaluateAsync<string>(
+                "() => Array.from(document.querySelectorAll('.toast-item')).map(t => t.textContent).join(' | ')");
+            _output.WriteLine($"[lobby-fail] bar: {bar}");
+            _output.WriteLine($"[lobby-fail] toasts: {toasts}");
+            throw;
+        }
+    }
+
+    [Fact]
+    public async Task TwoUsers_CompleteCallFlow()
+    {
+        if (!WebAppFixture.Enabled)
+        {
+            _output.WriteLine($"{WebAppFixture.EnvFlag}=1 not set; E2E skipped.");
+            return;
+        }
+
+        var (playwright, browser) = await LaunchBrowserAsync();
+        var errors = new List<string>();
+        try
+        {
+            var alice = await SignInAsync(browser, "alice", errors);
+            var bob = await SignInAsync(browser, "bob", errors);
+
+            await JoinLobbyAsync(alice, "Alice");
+            await JoinLobbyAsync(bob, "Bob");
+
+            // Both lobbies now list the other user (hub → broadcaster → msgpack → WASM).
+            await alice.Locator("button[aria-label='Call Bob']").WaitForAsync(new() { Timeout = 20_000 });
+            await bob.Locator("button[aria-label='Call Alice']").WaitForAsync();
+
+            // Alice dials Bob.
+            await alice.Locator("button[aria-label='Call Bob']").ClickAsync();
+            await alice.Locator("text=Calling Bob...").WaitForAsync();
+
+            // Bob's ring dialog appears; accept it.
+            await bob.Locator("div[role='dialog'][aria-label='Incoming call']")
+                .WaitForAsync(new() { Timeout = 20_000 });
+            await bob.GetByRole(AriaRole.Button, new() { Name = "Accept" }).ClickAsync();
+
+            // Both sides enter the call with a running timer.
+            foreach (var page in new[] { alice, bob })
+            {
+                await page.Locator(".connection-bar.connected").WaitForAsync();
+                await page.Locator(".call-timer").WaitForAsync(new() { Timeout = 20_000 });
+            }
+
+            // Alice hangs up; Bob's lobby frees up.
+            await alice.GetByRole(AriaRole.Button, new() { Name = "Hang Up" }).ClickAsync();
+            await bob.Locator("button[aria-label='Call Alice']").WaitForAsync();
+            await bob.WaitForSelectorAsync("text=In Call", new() { State = WaitForSelectorState.Detached });
+
+            // WASM boot / CSP violations / msgpack failures surface as page errors.
+            Assert.Empty(errors);
+        }
+        finally
+        {
+            if (errors.Count > 0)
+            {
+                _output.WriteLine("PAGE ERRORS: " + string.Join(" | ", errors));
+            }
+            await browser.CloseAsync();
+            playwright.Dispose();
+        }
+    }
+}
