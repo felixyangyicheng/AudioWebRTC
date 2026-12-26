@@ -5,6 +5,24 @@ internal static partial class AppConfiguration
 {
     public static WebApplication UseAppPipeline(this WebApplication app)
     {
+        // T6: baseline CSP. 'unsafe-inline' is required by the inline appConfig
+        // script + per-component inline style attributes; 'wasm-unsafe-eval'
+        // lets the .NET WebAssembly runtime instantiate its module (no eval).
+        // connect-src covers the SignalR WebSocket plus same-origin fetches.
+        const string csp =
+            "default-src 'self'; " +
+            "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; " +
+            "style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data:; " +
+            "font-src 'self' data:; " +
+            "connect-src 'self' ws: wss:; " +
+            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+        app.Use(async (http, next) =>
+        {
+            http.Response.Headers.ContentSecurityPolicy = csp;
+            await next();
+        });
+
         if (!app.Environment.IsDevelopment())
         {
             // S4: never leak stack traces in production...
