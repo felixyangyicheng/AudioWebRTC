@@ -3,9 +3,9 @@ internal static partial class AppConfiguration
 {
     public static WebApplicationBuilder AddAppBlazor(this WebApplicationBuilder builder)
     {
-        // Blazor Web App with interactive server + WebAssembly components
+        // W4: no server-interactive components remain (Home moved to WASM, P16) —
+        // only the WebAssembly interactive render mode is registered.
         builder.Services.AddRazorComponents()
-            .AddInteractiveServerComponents()
             .AddInteractiveWebAssemblyComponents();
 
         return builder;

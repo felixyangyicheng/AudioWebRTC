@@ -13,7 +13,6 @@ internal static partial class AppConfiguration
             o => o.Transports = HttpTransportType.WebSockets);
 
         app.MapRazorComponents<App>()
-            .AddInteractiveServerRenderMode()
             .AddInteractiveWebAssemblyRenderMode()
             // Perf P16: Home + dialogs resolve from the WebAssembly client assembly.
             .AddAdditionalAssemblies([typeof(WowzaSample.Client._Imports).Assembly]);
