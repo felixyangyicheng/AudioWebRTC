@@ -16,6 +16,8 @@ public class CallFlowTests
 {
     private readonly WebAppFixture _app;
     private readonly ITestOutputHelper _output;
+    // N4: traced contexts accumulated per test; exported in finally.
+    private readonly List<IBrowserContext> _tracedContexts = [];
 
     public CallFlowTests(WebAppFixture app, ITestOutputHelper output)
     {
@@ -43,9 +45,51 @@ public class CallFlowTests
         return (playwright, browser);
     }
 
+    /// <summary>N4: a fresh traced context per participant; the caller must stop
+    /// the trace (CI uploads the file as an artifact on failure).</summary>
+    private async Task<(IPage Page, IBrowserContext Context)> NewTracedPageAsync(
+        IBrowser browser, string who)
+    {
+        var context = await browser.NewContextAsync();
+        await context.Tracing.StartAsync(new()
+        {
+            Title = who,
+            Screenshots = true,
+            Snapshots = true,
+            Sources = false,
+        });
+        return (await context.NewPageAsync(), context);
+    }
+
+    private async Task ExportTracesAsync()
+    {
+        if (_tracedContexts.Count == 0)
+        {
+            return;
+        }
+
+        var dir = Path.Combine(AppContext.BaseDirectory, "traces");
+        Directory.CreateDirectory(dir);
+        for (var i = 0; i < _tracedContexts.Count; i++)
+        {
+            try
+            {
+                await _tracedContexts[i].Tracing.StopAsync(new()
+                {
+                    Path = Path.Combine(dir, $"e2e-{i}-{DateTime.Now:HHmmssfff}.zip"),
+                });
+            }
+            catch
+            {
+                // trace export must never fail the test itself
+            }
+        }
+    }
+
     private async Task<IPage> SignInAsync(IBrowser browser, string account, List<string> pageErrors)
     {
-        var page = await browser.NewPageAsync();
+        var (page, context) = await NewTracedPageAsync(browser, account);
+        _tracedContexts.Add(context);
         page.PageError += (_, e) => pageErrors.Add(e);
         page.Console += (_, msg) => _output.WriteLine($"[{account}] console: {msg.Text}");
 
@@ -188,6 +232,7 @@ public class CallFlowTests
             {
                 _output.WriteLine("PAGE ERRORS: " + string.Join(" | ", errors));
             }
+            await ExportTracesAsync(); // N4
             await browser.CloseAsync();
             playwright.Dispose();
         }
@@ -244,6 +289,7 @@ public class CallFlowTests
             {
                 _output.WriteLine("PAGE ERRORS: " + string.Join(" | ", errors));
             }
+            await ExportTracesAsync(); // N4
             await browser.CloseAsync();
             playwright.Dispose();
         }

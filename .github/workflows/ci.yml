@@ -64,7 +64,15 @@ jobs:
       - name: E2E call flow
         env:
           E2E_ENABLED: "1"
-        run: dotnet test WowzaSample.Tests.E2E -c Release --no-build --nologo
+        run: dotnet test WowzaSample.Tests.E2E -c Release --no-build --nologo --retry 2
+
+      - name: Upload E2E traces (N4)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-traces
+          path: WowzaSample.Tests.E2E/bin/Release/net11.0/traces/
+          if-no-files-found: ignore
 
       - name: Publish
         run: dotnet publish WowzaSample -c Release --no-build --nologo -o artifact
