@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+
+    services:
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    env:
+      # C3/E3: activates the Redis-backed ICallRegistry contract suite.
+      WEBRTC_REDIS_CONNECTION: "localhost:6379,abortConnect=false"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '11.0.x'
+
+      - name: Install wasm-tools workload
+        run: dotnet workload install wasm-tools
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build (Release, warnings as errors)
+        run: dotnet build -c Release --no-restore --nologo -warnaserror
+
+      - name: Test
+        run: dotnet test -c Release --no-build --nologo
+
+      - name: Publish
+        run: dotnet publish WowzaSample -c Release --no-build --nologo -o artifact
+
+      - name: App boot smoke
+        run: |
+          ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://localhost:5199 \
+            nohup ./artifact/WowzaSample > app.log 2>&1 &
+          for i in $(seq 1 30); do
+            curl -sf http://localhost:5199/login -o page.html && break
+            sleep 1
+          done
+          grep -q __RequestVerificationToken page.html
+          curl -sfI http://localhost:5199/_framework/blazor.web.js > /dev/null
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost:5199/)
+          [ "$code" = "302" ]
+          echo "smoke OK"
+
+      - name: Show app log on failure
+        if: failure()
+        run: cat app.log || true
