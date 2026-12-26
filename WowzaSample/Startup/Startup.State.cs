@@ -13,16 +13,19 @@ internal static partial class AppConfiguration
         var redisConnection = builder.Configuration["SignalR:Redis"];
         var maxUsers = builder.Configuration.GetValue("Limits:MaxUsers", 500);
         var maxOffers = builder.Configuration.GetValue("Limits:MaxPendingOffersPerCaller", 3);
-        if (!string.IsNullOrWhiteSpace(redisConnection))
+
+        builder.Services.AddSingleton<ICallRegistry>(sp =>
         {
-            builder.Services.AddSingleton<ICallRegistry>(_ =>
-                new RedisCallRegistry(redisConnection, maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers));
-        }
-        else
-        {
-            builder.Services.AddSingleton<ICallRegistry>(_ =>
-                new CallRegistry(maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers));
-        }
+            ICallRegistry raw = string.IsNullOrWhiteSpace(redisConnection)
+                ? new CallRegistry(maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers)
+                : new RedisCallRegistry(redisConnection, maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers);
+
+            // T (Redis failover): retry transient backend faults with a short
+            // backoff, then surface CallStateUnavailableException which the
+            // hub turns into a polite decline instead of a raw IO fault.
+            var logger = sp.GetRequiredService<ILoggerFactory>().CreateLogger<ResilientCallRegistry>();
+            return new ResilientCallRegistry(raw, logger);
+        });
 
         // Coalesced updateUserList fan-out (perf P2).
         builder.Services.AddSingleton<IUserListBroadcaster, UserListBroadcaster>();

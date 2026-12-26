@@ -14,6 +14,9 @@ namespace WowzaSample.Hubs
     [Authorize] // S2: only authenticated cookies may join the lobby / relay signals.
     public class WebRTCHub : Hub<IWebRTCHub>
     {
+        private const string UnavailableMessage =
+            "Signaling service is temporarily unavailable — please retry.";
+
         private readonly ICallRegistry _registry;
         private readonly IUserListBroadcaster _broadcaster;
         private readonly ILogger<WebRTCHub> _logger;
@@ -32,31 +35,43 @@ namespace WowzaSample.Hubs
         /// </summary>
         public async Task<string> Join(string username)
         {
-            // Add the new user
-            var joined = await _registry.TryAddUserAsync(new User
+            try
             {
-                Username = username,
-                ConnectionId = Context.ConnectionId
-            });
+                // Add the new user
+                var joined = await _registry.TryAddUserAsync(new User
+                {
+                    Username = username,
+                    ConnectionId = Context.ConnectionId
+                });
 
-            if (!joined)
-            {
-                // S3: lobby capacity reached — reject politely.
-                _logger.LogInformation("Join rejected (lobby full): {Username} {ConnectionId}", username, Context.ConnectionId);
-                await Clients.Caller.callDeclined(
-                    new User { Username = username, ConnectionId = Context.ConnectionId },
-                    "The lobby is full. Please try again later.");
+                if (!joined)
+                {
+                    // S3: lobby capacity reached — reject politely.
+                    _logger.LogInformation("Join rejected (lobby full): {Username} {ConnectionId}", username, Context.ConnectionId);
+                    await Clients.Caller.callDeclined(
+                        new User { Username = username, ConnectionId = Context.ConnectionId },
+                        "The lobby is full. Please try again later.");
+                    return Context.ConnectionId;
+                }
+
+                _logger.LogDebug("Join: {Username} {ConnectionId}", username, Context.ConnectionId);
+
+                // D1: the lobby moves via deltas; give THIS client one authoritative
+                // full list (it missed every prior delta).
+                await Clients.Caller.updateUserList(await _registry.GetUserListSnapshotAsync());
+                SendUserListUpdate();
+
                 return Context.ConnectionId;
             }
-
-            _logger.LogDebug("Join: {Username} {ConnectionId}", username, Context.ConnectionId);
-
-            // D1: the lobby moves via deltas; give THIS client one authoritative
-            // full list (it missed every prior delta).
-            await Clients.Caller.updateUserList(await _registry.GetUserListSnapshotAsync());
-            SendUserListUpdate();
-
-            return Context.ConnectionId;
+            catch (CallStateUnavailableException ex)
+            {
+                // T: state backend down even after retries — degrade, never fault the circuit.
+                _logger.LogWarning(ex, "Join degraded: {Username}", username);
+                await Clients.Caller.callDeclined(
+                    new User { Username = username, ConnectionId = Context.ConnectionId },
+                    UnavailableMessage);
+                return Context.ConnectionId;
+            }
         }
 
         public override async Task OnDisconnectedAsync(Exception? exception)
@@ -64,18 +79,40 @@ namespace WowzaSample.Hubs
             _logger.LogDebug("Disconnect: {ConnectionId}", Context.ConnectionId);
 
             // Hang up any calls the user is in
-            await HangUp(); // Gets the user from "Context" which is available in the whole hub
+            await HangUp(); // best-effort even when the backend is down (T)
 
-            // Remove the user
-            await _registry.RemoveUserAsync(Context.ConnectionId);
+            try
+            {
+                // Remove the user
+                await _registry.RemoveUserAsync(Context.ConnectionId);
 
-            // Send down the new user list to all clients
-            SendUserListUpdate();
+                // Send down the new user list to all clients
+                SendUserListUpdate();
+            }
+            catch (CallStateUnavailableException ex)
+            {
+                // T: Redis down at disconnect time — presence expires via TTL (C1).
+                _logger.LogWarning(ex, "Disconnect cleanup degraded: {ConnectionId}", Context.ConnectionId);
+            }
 
             await base.OnDisconnectedAsync(exception);
         }
 
         public async Task CallUser(string targetConnectionId)
+        {
+            try
+            {
+                await CallUserCore(targetConnectionId);
+            }
+            catch (CallStateUnavailableException ex)
+            {
+                _logger.LogWarning(ex, "CallUser degraded: {ConnectionId} -> {Target}", Context.ConnectionId, targetConnectionId);
+                await Clients.Caller.callDeclined(
+                    new User { ConnectionId = targetConnectionId }, UnavailableMessage);
+            }
+        }
+
+        private async Task CallUserCore(string targetConnectionId)
         {
             var callingUser = await _registry.FindUserAsync(Context.ConnectionId);
             var targetUser = await _registry.FindUserAsync(targetConnectionId);
@@ -111,6 +148,20 @@ namespace WowzaSample.Hubs
         }
 
         public async Task AnswerCall(bool acceptCall, string targetConnectionId)
+        {
+            try
+            {
+                await AnswerCallCore(acceptCall, targetConnectionId);
+            }
+            catch (CallStateUnavailableException ex)
+            {
+                _logger.LogWarning(ex, "AnswerCall degraded: {ConnectionId} -> {Target}", Context.ConnectionId, targetConnectionId);
+                await Clients.Caller.callDeclined(
+                    new User { ConnectionId = targetConnectionId }, UnavailableMessage);
+            }
+        }
+
+        private async Task AnswerCallCore(bool acceptCall, string targetConnectionId)
         {
             var callingUser = await _registry.FindUserAsync(Context.ConnectionId);   // the answerer
             var targetUser = await _registry.FindUserAsync(targetConnectionId); // the original caller
@@ -164,6 +215,19 @@ namespace WowzaSample.Hubs
 
         public async Task HangUp()
         {
+            try
+            {
+                await HangUpCore();
+            }
+            catch (CallStateUnavailableException ex)
+            {
+                // T: hanging up is best-effort; TTL cleanup covers the rest.
+                _logger.LogWarning(ex, "HangUp degraded: {ConnectionId}", Context.ConnectionId);
+            }
+        }
+
+        private async Task HangUpCore()
+        {
             var callingUser = await _registry.FindUserAsync(Context.ConnectionId);
 
             if (callingUser == null)
@@ -189,6 +253,19 @@ namespace WowzaSample.Hubs
         // WebRTC Signal Handler
         public async Task SendSignal(string signal, string targetConnectionId)
         {
+            try
+            {
+                await SendSignalCore(signal, targetConnectionId);
+            }
+            catch (CallStateUnavailableException ex)
+            {
+                // T: drop the relay; peers reconnect/reoffer after recovery.
+                _logger.LogWarning(ex, "SendSignal degraded -> {Target}", targetConnectionId);
+            }
+        }
+
+        private async Task SendSignalCore(string signal, string targetConnectionId)
+        {
             // C1: our own presence/call/offers TTLs ride along with activity.
             await _registry.TouchAsync(Context.ConnectionId);
 
@@ -211,7 +288,17 @@ namespace WowzaSample.Hubs
 
         /// <summary>C1: lightweight heartbeat (every ~20 s from the browser) that
         /// keeps distributed presence/call/offer TTLs alive for this connection.</summary>
-        public ValueTask Touch() => _registry.TouchAsync(Context.ConnectionId);
+        public async ValueTask Touch()
+        {
+            try
+            {
+                await _registry.TouchAsync(Context.ConnectionId);
+            }
+            catch (CallStateUnavailableException ex)
+            {
+                _logger.LogDebug(ex, "Touch degraded: {ConnectionId}", Context.ConnectionId);
+            }
+        }
 
         #region Private Helpers
 

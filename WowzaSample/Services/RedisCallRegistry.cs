@@ -192,7 +192,12 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
         int maxPendingOffersPerCaller = 0,
         TimeSpan? presenceTtl = null)
     {
-        _mux = ConnectionMultiplexer.Connect(connectionString);
+        // T: tolerate Redis being down at startup — connect lazily and let the
+        // ResilientCallRegistry decorator handle runtime failures gracefully.
+        var cs = connectionString.Contains("abortConnect", StringComparison.OrdinalIgnoreCase)
+            ? connectionString
+            : connectionString.TrimEnd(',') + ",abortConnect=false";
+        _mux = ConnectionMultiplexer.Connect(cs);
         _db = _mux.GetDatabase();
         _p = keyPrefix;
         _idxUsers = keyPrefix + "idx:users";
