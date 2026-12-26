@@ -98,6 +98,13 @@ public class SignalingService : ISignaling
         await module.InvokeVoidSafeAsync("invoke", "SendSignal", signal, targetConnectionId);
     }
 
+    /// <summary>CDR: pull the most recent completed calls from the hub.</summary>
+    public async Task<List<CallSummary>> GetRecentCallsAsync()
+    {
+        var module = await ModuleAsync();
+        return await module.InvokeSafeAsync<List<CallSummary>>("invoke", "GetRecentCalls") ?? [];
+    }
+
     // ── JS → .NET Callbacks (invoked by signalingBridge.js) ──
 
     [JSInvokable("OnUserListUpdated")]

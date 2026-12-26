@@ -35,6 +35,9 @@ public interface ISignaling : IAsyncDisposable
     Task HangUpAsync();
     Task RejoinAsync();
     Task SendSignalAsync(string signal, string targetConnectionId);
+
+    /// <summary>CDR: recent completed calls for the lobby panel.</summary>
+    Task<List<CallSummary>> GetRecentCallsAsync();
 }
 
 /// <summary>

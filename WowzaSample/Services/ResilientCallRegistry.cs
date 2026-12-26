@@ -104,7 +104,7 @@ public sealed class ResilientCallRegistry : ICallRegistry
         => InvokeAsync(nameof(TryStartCallAsync), () => _inner.TryStartCallAsync(userA, userB));
     public ValueTask<List<User>?> JoinCallAsync(User joiner, string existingMemberId)
         => InvokeAsync(nameof(JoinCallAsync), () => _inner.JoinCallAsync(joiner, existingMemberId));
-    public ValueTask<List<User>> LeaveCallAsync(string connectionId)
+    public ValueTask<LeaveOutcome> LeaveCallAsync(string connectionId)
         => InvokeAsync(nameof(LeaveCallAsync), () => _inner.LeaveCallAsync(connectionId));
     public ValueTask TouchAsync(string connectionId)
         => GuardVoid(nameof(TouchAsync), () => _inner.TouchAsync(connectionId));

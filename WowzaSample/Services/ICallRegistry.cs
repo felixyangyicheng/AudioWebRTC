@@ -2,6 +2,10 @@ using WowzaSample.Models;
 
 namespace WowzaSample.Services;
 
+/// <summary>Result of leaving a call: who remains, when the call started, and
+/// whether this departure destroyed it (CDR hook).</summary>
+public sealed record LeaveOutcome(List<User> Peers, DateTime? StartedUtc, bool CallDestroyed);
+
 /// <summary>
 /// Storage surface for hub state (users / calls / offers).
 /// <para>
@@ -47,8 +51,8 @@ public interface ICallRegistry
     /// </summary>
     ValueTask<List<User>?> JoinCallAsync(User joiner, string existingMemberId);
 
-    /// <summary>Atomically removes the user from their call; returns remaining peers.</summary>
-    ValueTask<List<User>> LeaveCallAsync(string connectionId);
+    /// <summary>Atomically removes the user from their call; peers + teardown info.</summary>
+    ValueTask<LeaveOutcome> LeaveCallAsync(string connectionId);
 
     /// <summary>C1 heartbeat for distributed stores: refreshes the presence,
     /// call and outgoing-offer TTLs owned by this connection. No-op in the

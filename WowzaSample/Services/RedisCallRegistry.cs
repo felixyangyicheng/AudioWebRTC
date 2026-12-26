@@ -28,11 +28,11 @@ namespace WowzaSample.Services;
 /// </summary>
 public sealed class RedisCallRegistry : ICallRegistry, IDisposable
 {
-    // Leave a call: prune member keys/index, return remaining peers.
+    // Leave a call: prune member keys/index; return {peers, started, destroyed} (CDR).
     // KEYS: c:{me}, idx:calls ; ARGV: ttl, meId, callPrefix
     private const string LeaveCallLua = """
         local v = redis.call('GET', KEYS[1])
-        if not v then return {} end
+        if not v then return cjson.encode({ peers = {}, destroyed = false }) end
         redis.call('DEL', KEYS[1])
         redis.call('SREM', KEYS[2], ARGV[2])
         local call = cjson.decode(v)
@@ -44,22 +44,23 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
                 table.insert(peers, u)
             end
         end
-        if #peers >= 2 then
-            local nc = cjson.encode({ users = peers })
+        local destroyed = (#peers < 2)
+        if not destroyed then
+            local nc = cjson.encode({ users = peers, started = call.started })
             for _, u in ipairs(peers) do
                 redis.call('SET', ARGV[3] .. u.ConnectionId, nc, 'EX', ARGV[1])
                 redis.call('SADD', KEYS[2], u.ConnectionId)
             end
         end
-        return peers
+        return cjson.encode({ peers = peers, started = call.started, destroyed = destroyed })
         """;
 
-    // KEYS: c:{a}, c:{b}, idx:calls ; ARGV: ttl, a, b, userAJson, userBJson
+    // KEYS: c:{a}, c:{b}, idx:calls ; ARGV: ttl, a, b, userAJson, userBJson, startedIso
     private const string TryStartCallLua = """
         if redis.call('EXISTS', KEYS[1]) == 1 or redis.call('EXISTS', KEYS[2]) == 1 then
             return 0
         end
-        local call = cjson.encode({ users = { cjson.decode(ARGV[4]), cjson.decode(ARGV[5]) } })
+        local call = cjson.encode({ users = { cjson.decode(ARGV[4]), cjson.decode(ARGV[5]) }, started = ARGV[6] })
         redis.call('SET', KEYS[1], call, 'EX', ARGV[1])
         redis.call('SET', KEYS[2], call, 'EX', ARGV[1])
         redis.call('SADD', KEYS[3], ARGV[2], ARGV[3])
@@ -340,17 +341,26 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
                 userB.ConnectionId,
                 Serialize(userA),
                 Serialize(userB),
+                DateTime.UtcNow.ToString("O"), // CDR start stamp (ISO-8601 UTC)
             ]).ConfigureAwait(false);
         return (long)result == 1;
     }
 
-    public async ValueTask<List<User>> LeaveCallAsync(string connectionId)
+    public async ValueTask<LeaveOutcome> LeaveCallAsync(string connectionId)
     {
         var result = await _db.ScriptEvaluateAsync(
             LeaveCallLua,
             [CallKey(connectionId), _idxCalls],
             [(int)_presenceTtl.TotalSeconds, connectionId, _p + "c:"]).ConfigureAwait(false);
-        return ToUserList(result);
+
+        var wire = JsonSerializer.Deserialize<LeaveWire>((string?)result ?? "{}", JsonOpts)!;
+        DateTime? started = DateTimeOffset.TryParse(
+                wire.Started, null,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.RoundtripKind,
+                out var dto)
+            ? dto.UtcDateTime
+            : null;
+        return new LeaveOutcome(wire.Peers ?? [], started, wire.Destroyed);
     }
 
     // M1 (mesh): join an existing member's call atomically.
@@ -492,6 +502,19 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
     {
         public List<User> Users { get; set; } = [];
 
+        /// <summary>CDR: ISO-8601 UTC start stamp embedded by TryStartCall.</summary>
+        public string? Started { get; set; }
+
         public UserCall ToCall() => new() { Users = Users };
+    }
+
+    /// <summary>Decoded return of LeaveCallLua (CDR-aware teardown result).</summary>
+    private sealed class LeaveWire
+    {
+        public List<User>? Peers { get; set; }
+
+        public string? Started { get; set; }
+
+        public bool Destroyed { get; set; }
     }
 }

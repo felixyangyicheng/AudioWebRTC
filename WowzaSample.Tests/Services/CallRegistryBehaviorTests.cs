@@ -87,10 +87,12 @@ public abstract class CallRegistryBehaviorTests
         var bob = U("Bob", "b");
         Assert.True(await r.TryStartCallAsync(alice, bob));
 
-        var peers = await r.LeaveCallAsync("a");
+        var outcome = await r.LeaveCallAsync("a");
 
-        Assert.Single(peers);
-        Assert.Equal("b", peers[0].ConnectionId);
+        Assert.Single(outcome.Peers);
+        Assert.Equal("b", outcome.Peers[0].ConnectionId);
+        Assert.True(outcome.CallDestroyed);
+        Assert.NotNull(outcome.StartedUtc); // CDR start stamp survives
         Assert.False(await r.IsInCallAsync("a"));
         Assert.False(await r.IsInCallAsync("b"));
         Assert.True(await r.TryStartCallAsync(alice, bob)); // free again
@@ -204,14 +206,16 @@ public abstract class CallRegistryBehaviorTests
         Assert.True(await r.TryStartCallAsync(U("Alice", "a"), U("Bob", "b")));
         Assert.NotNull(await r.JoinCallAsync(U("Carol", "c"), "a"));
 
-        var peers = await r.LeaveCallAsync("a");
+        var outcome2 = await r.LeaveCallAsync("a");
 
-        Assert.Equal(2, peers.Count); // bob + carol remain in a live call
+        Assert.Equal(2, outcome2.Peers.Count); // bob + carol remain in a live call
+        Assert.False(outcome2.CallDestroyed);
         Assert.True(await r.IsInCallAsync("b"));
         Assert.True(await r.AreInSameCallAsync("b", "c"));
 
         var remaining = await r.LeaveCallAsync("b");
-        Assert.Single(remaining); // only carol left → call torn down
+        Assert.Single(remaining.Peers); // only carol left → call torn down
+        Assert.True(remaining.CallDestroyed);
         Assert.False(await r.IsInCallAsync("c"));
     });
 

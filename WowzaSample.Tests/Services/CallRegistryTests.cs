@@ -45,10 +45,12 @@ public class CallRegistryTests
         var bob = U("Bob", "b");
         r.TryStartCall(alice, bob);
 
-        var peers = r.LeaveCall("a");
+        var outcome = r.LeaveCall("a");
 
-        Assert.Single(peers);
-        Assert.Equal("b", peers[0].ConnectionId);
+        Assert.Single(outcome.Peers);
+        Assert.Equal("b", outcome.Peers[0].ConnectionId);
+        Assert.True(outcome.CallDestroyed);
+        Assert.NotNull(outcome.StartedUtc);
         Assert.False(r.IsInCall("a"));
         Assert.False(r.IsInCall("b")); // call dropped below two members
         Assert.True(r.TryStartCall(alice, bob)); // both free again

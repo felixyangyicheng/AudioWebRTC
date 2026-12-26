@@ -60,6 +60,8 @@ public sealed class CallSession : IAsyncDisposable
     // C1: in-call text chat carried over the P2P DataChannels (never the hub).
     public IReadOnlyList<ChatLine> Chat { get; private set; } = [];
     public event Func<ChatLine, Task>? ChatReceived;
+    // CDR: recent completed calls, loaded once after connecting.
+    public IReadOnlyList<CallSummary> RecentCalls { get; private set; } = [];
     /// <summary>UTC instant the active call started (null when idle). The 1s
     /// duration ticker lives in the CallTimer component so ticking never
     /// re-renders the whole page over the circuit.</summary>
@@ -104,6 +106,18 @@ public sealed class CallSession : IAsyncDisposable
             SetTransport(TransportState.Connected, $"Connected as {username}");
             Phase = CallPhase.Idle;
             Notify();
+
+            // CDR: best-effort recent-calls panel (never blocks the lobby).
+            try
+            {
+                RecentCalls = await _signaling.GetRecentCallsAsync();
+                Notify();
+            }
+            catch (Exception ex)
+            {
+                // The recent-calls panel is optional; ignore fetch failures.
+                System.Diagnostics.Debug.WriteLine($"recent calls unavailable: {ex.Message}");
+            }
         }
         catch (Exception ex)
         {

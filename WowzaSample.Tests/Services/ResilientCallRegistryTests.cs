@@ -80,7 +80,8 @@ public class ResilientCallRegistryTests
         var context = new Mock<HubCallerContext>();
         context.Setup(c => c.ConnectionId).Returns("conn-x");
 
-        var hub = new WebRTCHub(registry, Mock.Of<IUserListBroadcaster>(), NullLogger<WebRTCHub>.Instance)
+        var hub = new WebRTCHub(registry, Mock.Of<IUserListBroadcaster>(),
+            NullLogger<WebRTCHub>.Instance, NullCdrWriter.Instance)
         {
             Clients = clients.Object,
             Context = context.Object,

@@ -17,6 +17,8 @@
     <!-- Direct Redis client for the distributed CallRegistry (P15). Pinned: the
          transitive 2.7.27 from the SignalR package is five majors old. -->
     <PackageReference Include="StackExchange.Redis"  />
+    <!-- CDR: call-detail records in SQLite (server-side, config key Sqlite:Path). -->
+    <PackageReference Include="Microsoft.Data.Sqlite" />
     <!-- MessagePack hub protocol (perf P6); client feature-detects and falls back to JSON. -->
     <PackageReference Include="Microsoft.AspNetCore.SignalR.Protocols.MessagePack"  />
   </ItemGroup>

@@ -20,12 +20,15 @@ namespace WowzaSample.Hubs
         private readonly ICallRegistry _registry;
         private readonly IUserListBroadcaster _broadcaster;
         private readonly ILogger<WebRTCHub> _logger;
+        private readonly ICdrWriter _cdr;
 
-        public WebRTCHub(ICallRegistry registry, IUserListBroadcaster broadcaster, ILogger<WebRTCHub> logger)
+        public WebRTCHub(ICallRegistry registry, IUserListBroadcaster broadcaster,
+            ILogger<WebRTCHub> logger, ICdrWriter cdr)
         {
             _registry = registry;
             _broadcaster = broadcaster;
             _logger = logger;
+            _cdr = cdr;
         }
 
         /// <summary>
@@ -79,7 +82,7 @@ namespace WowzaSample.Hubs
             _logger.LogDebug("Disconnect: {ConnectionId}", Context.ConnectionId);
 
             // Hang up any calls the user is in
-            await HangUp(); // best-effort even when the backend is down (T)
+            await HangUpCore("disconnect"); // best-effort even when the backend is down (T)
 
             try
             {
@@ -236,7 +239,7 @@ namespace WowzaSample.Hubs
         {
             try
             {
-                await HangUpCore();
+                await HangUpCore("hangup");
             }
             catch (CallStateUnavailableException ex)
             {
@@ -245,7 +248,7 @@ namespace WowzaSample.Hubs
             }
         }
 
-        private async Task HangUpCore()
+        private async Task HangUpCore(string endReason)
         {
             var callingUser = await _registry.FindUserAsync(Context.ConnectionId);
 
@@ -255,7 +258,8 @@ namespace WowzaSample.Hubs
             }
 
             // Leave the call (if any); the registry drops it when fewer than two remain
-            var peers = await _registry.LeaveCallAsync(callingUser.ConnectionId);
+            var outcome = await _registry.LeaveCallAsync(callingUser.ConnectionId);
+            var peers = outcome.Peers;
 
             // Send a hang up message to each user still in the call
             foreach (var user in peers)
@@ -263,11 +267,23 @@ namespace WowzaSample.Hubs
                 await Clients.Client(user.ConnectionId).callEnded(callingUser, string.Format("{0} has hung up.", callingUser.Username));
             }
 
+            // CDR: record the call exactly once — by whoever destroys it.
+            if (outcome.CallDestroyed && outcome.StartedUtc is { } started)
+            {
+                var participants = peers.Select(p => p.Username).Append(callingUser.Username).ToList();
+                _cdr.Write(new CallRecord(participants, started, DateTime.UtcNow, endReason));
+                _logger.LogInformation("CDR: {Count}-participant call ended ({Reason}, {Seconds:N0}s)",
+                    participants.Count, endReason, (DateTime.UtcNow - started).TotalSeconds);
+            }
+
             // Remove all offers initiating from the caller
             await _registry.RemoveOffersByCallerAsync(callingUser.ConnectionId);
 
             SendUserListUpdate();
         }
+
+        /// <summary>CDR: most recent completed calls for the lobby panel.</summary>
+        public Task<List<CallSummary>> GetRecentCalls() => Task.FromResult(_cdr.Recent(10));
 
         // WebRTC Signal Handler
         public async Task SendSignal(string signal, string targetConnectionId)

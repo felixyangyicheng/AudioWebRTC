@@ -15,6 +15,9 @@ public class User
 public class UserCall
 {
     public List<User> Users { get; set; } = new();
+
+    /// <summary>CDR: when the call was established (server clock, UTC).</summary>
+    public DateTime StartedUtc { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>A pending call invitation from Caller to Callee.</summary>

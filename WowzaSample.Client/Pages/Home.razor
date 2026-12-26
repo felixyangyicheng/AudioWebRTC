@@ -98,6 +98,23 @@
                 Connection Type <span class="badge badge-secondary">Audio</span>
             </button>
         </div>
+
+        @* CDR: most recent completed calls (best-effort, hub-sourced). *@
+        @if (Session.RecentCalls.Count > 0)
+        {
+            <div class="well recent-calls">
+                <h5>Recent Calls</h5>
+                <ul class="nav nav-list">
+                    @foreach (var call in Session.RecentCalls)
+                    {
+                        <li class="recent-call">
+                            <span class="who">@string.Join(", ", call.ParticipantNames)</span>
+                            <span class="meta">@call.EndedUtc.ToLocalTime().ToString("HH:mm") · @((int)call.DurationSeconds)s · @call.EndReason</span>
+                        </li>
+                    }
+                </ul>
+            </div>
+        }
     </div>
 
     <div class="span9">

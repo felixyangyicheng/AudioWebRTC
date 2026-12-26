@@ -202,27 +202,30 @@ public sealed class CallRegistry : ICallRegistry
     /// in it. The call itself is dropped when fewer than two users are left.
     /// Returns an empty list when the user is not in a call.
     /// </summary>
-    public List<User> LeaveCall(string connectionId)
+    public LeaveOutcome LeaveCall(string connectionId)
     {
         lock (_gate)
         {
             if (!_callIndex.TryGetValue(connectionId, out var call))
             {
-                return [];
+                return new LeaveOutcome([], null, false);
             }
 
+            var startedUtc = call.StartedUtc;
             _callIndex.Remove(connectionId);
             call.Users.RemoveAll(u => u.ConnectionId == connectionId);
             var peers = call.Users.ToList();
+            var destroyed = false;
             if (call.Users.Count < 2)
             {
                 _calls.Remove(call);
+                destroyed = true;
                 foreach (var peer in peers)
                 {
                     _callIndex.Remove(peer.ConnectionId);
                 }
             }
-            return peers;
+            return new LeaveOutcome(peers, startedUtc, destroyed);
         }
     }
 
@@ -268,7 +271,7 @@ public sealed class CallRegistry : ICallRegistry
     ValueTask<int> ICallRegistry.RemoveOffersByCallerAsync(string callerId) => new(RemoveOffersByCaller(callerId));
     ValueTask<bool> ICallRegistry.TryStartCallAsync(User userA, User userB) => new(TryStartCall(userA, userB));
     ValueTask<List<User>?> ICallRegistry.JoinCallAsync(User joiner, string existingMemberId) => new(JoinCall(joiner, existingMemberId));
-    ValueTask<List<User>> ICallRegistry.LeaveCallAsync(string connectionId) => new(LeaveCall(connectionId));
+    ValueTask<LeaveOutcome> ICallRegistry.LeaveCallAsync(string connectionId) => new(LeaveCall(connectionId));
     ValueTask ICallRegistry.TouchAsync(string connectionId) => default; // no TTL in-process (C1)
     ValueTask<List<User>> ICallRegistry.SnapshotUsersAsync() => new(SnapshotUsers());
     ValueTask<List<UserCall>> ICallRegistry.SnapshotCallsAsync() => new(SnapshotCalls());

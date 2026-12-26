@@ -136,18 +136,18 @@ public class CallFlowTests
             }
             catch
             {
-                string Dump(IPage p)
+                async Task<string> DumpAsync(IPage p)
                 {
-                    var pc = p.EvaluateAsync<string>(
-                        "() => JSON.stringify(window.__pcDump ? window.__pcDump() : {})").GetAwaiter().GetResult();
-                    var chat = p.EvaluateAsync<string>(
-                        "() => JSON.stringify(window.__chatState || {})").GetAwaiter().GetResult();
-                    var toasts = string.Join("|", p.Locator(".toast-item").AllTextContentsAsync().GetAwaiter().GetResult());
+                    var pc = await p.EvaluateAsync<string>(
+                        "() => JSON.stringify(window.__pcDump ? window.__pcDump() : {})");
+                    var chat = await p.EvaluateAsync<string>(
+                        "() => JSON.stringify(window.__chatState || {})");
+                    var toasts = string.Join("|", await p.Locator(".toast-item").AllTextContentsAsync());
                     return $"pc={pc} chat={chat} toasts=[{toasts}]";
                 }
 
-                _output.WriteLine("ALICE: " + Dump(alice));
-                _output.WriteLine("BOB  : " + Dump(bob));
+                _output.WriteLine("ALICE: " + await DumpAsync(alice));
+                _output.WriteLine("BOB  : " + await DumpAsync(bob));
                 throw;
             }
 
@@ -155,6 +155,24 @@ public class CallFlowTests
             await alice.GetByRole(AriaRole.Button, new() { Name = "Hang Up" }).ClickAsync();
             await bob.Locator("button[aria-label='Call Alice']").WaitForAsync();
             await bob.WaitForSelectorAsync("text=In Call", new() { State = WaitForSelectorState.Detached });
+
+            // CDR: Bob reloads the lobby — the finished call appears in Recent Calls
+            // (round-trips through real SQLite on the server).
+            await bob.ReloadAsync();
+            await bob.Locator("h4", new() { HasTextString = "Welcome to WebRTC Audio Caller" }).WaitForAsync(new() { Timeout = 45_000 });
+            await bob.Locator("input[placeholder='Your name']").FillAsync("Bob");
+            await bob.GetByRole(AriaRole.Button, new() { Name = "Join" }).ClickAsync();
+            try
+            {
+                await bob.Locator(".recent-calls .recent-call", new() { HasText = "hangup" }).First
+                    .WaitForAsync(new() { Timeout = 20_000 });
+            }
+            catch
+            {
+                _output.WriteLine("bob toasts: " + string.Join(" | ", await bob.Locator(".toast-item").AllTextContentsAsync()));
+                _output.WriteLine("bob body-has-recent: " + (await bob.ContentAsync()).Contains("Recent Calls"));
+                throw;
+            }
 
             // WASM boot / CSP violations / msgpack failures surface as page errors.
             Assert.Empty(errors);

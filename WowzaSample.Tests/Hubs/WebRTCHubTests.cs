@@ -27,6 +27,7 @@ public class WebRTCHubTests
         public Mock<IHubCallerClients<IWebRTCHub>> ClientsMock { get; } = new();
         public Mock<IWebRTCHub> CallerProxy { get; } = new();
         public Mock<IUserListBroadcaster> BroadcasterMock { get; } = new();
+        public Mock<ICdrWriter> CdrMock { get; } = new();
         public Dictionary<string, Mock<IWebRTCHub>> ClientProxies { get; } = new();
 
         public void AddUser(string username, string connId)
@@ -70,7 +71,7 @@ public class WebRTCHubTests
 
             var groupsMock = new Mock<IGroupManager>();
 
-            var hub = new WebRTCHub(Registry, BroadcasterMock.Object, NullLogger<WebRTCHub>.Instance)
+            var hub = new WebRTCHub(Registry, BroadcasterMock.Object, NullLogger<WebRTCHub>.Instance, CdrMock.Object)
             {
                 Clients = ClientsMock.Object,
                 Context = contextMock.Object,

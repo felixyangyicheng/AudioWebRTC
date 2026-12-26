@@ -92,6 +92,11 @@ internal sealed class FakeSignaling : ISignaling
     public Task RejoinAsync() { Calls.Add("rejoin"); return Task.CompletedTask; }
     public Task SendSignalAsync(string signal, string targetConnectionId) { Calls.Add($"signal:{signal}:{targetConnectionId}"); return Task.CompletedTask; }
 
+    // CDR: canned recent-calls response.
+    public List<WowzaSample.Models.CallSummary> RecentCallsResult { get; set; } = [];
+    public Task<List<WowzaSample.Models.CallSummary>> GetRecentCallsAsync()
+        => Task.FromResult(RecentCallsResult);
+
     public Task RaiseUsers(List<User> users) => OnUserListUpdated?.Invoke(users) ?? Task.CompletedTask;
     public Task RaiseUserJoined(User user) => OnUserJoined?.Invoke(user) ?? Task.CompletedTask;
     public Task RaiseUserLeft(string connectionId) => OnUserLeft?.Invoke(connectionId) ?? Task.CompletedTask;

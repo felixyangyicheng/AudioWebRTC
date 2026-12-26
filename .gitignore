@@ -8,3 +8,8 @@
 *.user
 *.suo
 PublishProfiles/
+
+# CDR database (local/dev artifacts)
+*.db
+*.db-shm
+*.db-wal

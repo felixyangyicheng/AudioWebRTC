@@ -30,6 +30,12 @@ internal static partial class AppConfiguration
         // Coalesced updateUserList fan-out (perf P2).
         builder.Services.AddSingleton<IUserListBroadcaster, UserListBroadcaster>();
 
+        // CDR: SQLite call records when Sqlite:Path is configured; no-op sink otherwise.
+        builder.Services.AddSingleton<ICdrWriter>(sp => CdrService.Create(
+            builder.Configuration["Sqlite:Path"],
+            builder.Environment.ContentRootPath,
+            sp.GetRequiredService<ILoggerFactory>().CreateLogger("WowzaSample.Cdr")));
+
         return builder;
     }
 }

@@ -1,0 +1,121 @@
+using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
+using WowzaSample.Hubs;
+using WowzaSample.Models;
+using WowzaSample.Services;
+
+using Xunit;
+
+namespace WowzaSample.Tests.Services;
+
+/// <summary>CDR: SQLite writer round-trip + no-op sink + hub integration.</summary>
+public class CdrServiceTests
+{
+    [Fact]
+    public void SqliteWriter_RoundTripsRecentCalls()
+    {
+        var file = Path.Combine(Path.GetTempPath(), $"cdrtest-{Guid.NewGuid():N}.db");
+        try
+        {
+            var writer = new CdrServiceFactoryProbe(file).Writer;
+
+            var started = new DateTime(2026, 12, 26, 10, 0, 0, DateTimeKind.Utc);
+            writer.Write(new CallRecord(["Alice", "Bob"], started, started.AddSeconds(95), "hangup"));
+            writer.Write(new CallRecord(["Carol", "Dave", "Eve"], started.AddMinutes(1), started.AddMinutes(2), "disconnect"));
+
+            var recent = writer.Recent();
+            Assert.Equal(2, recent.Count);
+            // newest first
+            Assert.Equal(["Carol", "Dave", "Eve"], recent[0].ParticipantNames);
+            Assert.Equal("disconnect", recent[0].EndReason);
+            Assert.Equal(60, recent[0].DurationSeconds, 1);
+            Assert.Equal(["Alice", "Bob"], recent[1].ParticipantNames);
+        }
+        finally
+        {
+            File.Delete(file);
+        }
+    }
+
+    [Fact]
+    public void DisabledWriter_IsNoOp()
+    {
+        var writer = CdrService.Create(null, null, NullLoggerFactory.Instance.CreateLogger("test"));
+        var started = DateTime.UtcNow;
+        writer.Write(new CallRecord(["A"], started, started, "hangup"));
+        Assert.Empty(writer.Recent());
+    }
+
+    private sealed class CdrServiceFactoryProbe(string file)
+    {
+        public ICdrWriter Writer { get; } =
+            CdrService.Create(file, null, NullLoggerFactory.Instance.CreateLogger("probe"));
+    }
+}
+
+/// <summary>CDR hook inside the hub: exactly one record per destroyed call.</summary>
+public class HubCdrTests
+{
+    private const string CallerId = "conn-caller";
+    private const string TargetId = "conn-target";
+
+    [Fact]
+    public async Task HangUp_WritesOneRecord_WhenCallDestroyed()
+    {
+        var registry = new CallRegistry();
+        var cdr = new Moq.Mock<ICdrWriter>();
+        var hub = TestHubFactory.Create(registry, cdr.Object, CallerId);
+
+        var alice = new User { Username = "Alice", ConnectionId = CallerId };
+        var bob = new User { Username = "Bob", ConnectionId = TargetId };
+        registry.AddUser(alice);
+        registry.AddUser(bob);
+        Assert.True(registry.TryStartCall(alice, bob));
+
+        await hub.HangUp();
+
+        cdr.Verify(w => w.Write(It.Is<CallRecord>(r =>
+            r.EndReason == "hangup" &&
+            r.Participants.Count == 2 &&
+            (r.EndedUtc - r.StartedUtc).TotalSeconds >= 0 &&
+            (r.EndedUtc - r.StartedUtc).TotalSeconds < 60)), Times.Once);
+    }
+
+    [Fact]
+    public async Task HangUp_WritesNothing_WhenNoCallActive()
+    {
+        var registry = new CallRegistry();
+        var cdr = new Moq.Mock<ICdrWriter>();
+        var hub = TestHubFactory.Create(registry, cdr.Object, CallerId);
+
+        registry.AddUser(new User { Username = "Alice", ConnectionId = CallerId });
+
+        await hub.HangUp();
+
+        cdr.Verify(w => w.Write(It.IsAny<CallRecord>()), Times.Never);
+    }
+}
+
+internal static class TestHubFactory
+{
+    public static WebRTCHub Create(CallRegistry registry, ICdrWriter cdr, string connectionId)
+    {
+        var clients = new Mock<Microsoft.AspNetCore.SignalR.IHubCallerClients<IWebRTCHub>>();
+        clients.Setup(c => c.Caller).Returns(new Mock<IWebRTCHub>().Object);
+        clients.Setup(c => c.Client(It.IsAny<string>()))
+            .Returns<string>(_ => new Mock<IWebRTCHub>().Object);
+
+        var context = new Mock<Microsoft.AspNetCore.SignalR.HubCallerContext>();
+        context.Setup(c => c.ConnectionId).Returns(connectionId);
+
+        return new WebRTCHub(
+            registry,
+            new Mock<IUserListBroadcaster>().Object,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<WebRTCHub>.Instance,
+            cdr)
+        {
+            Clients = clients.Object,
+            Context = context.Object,
+        };
+    }
+}
