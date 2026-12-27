@@ -1,6 +1,6 @@
 # CodeGraph — AudioWebRTC (WowzaSample)
 
-代码结构 / 依赖 / 调用流图谱。反映 2026-12-27 状态（.NET 11 GA + CallRegistry/RedisCallRegistry + CallSession + ES 模块互操作 + Startup 拆分 + N1–N11 + 缺陷修复轮 F1–F14）。
+代码结构 / 依赖 / 调用流图谱。反映 2026-12-27 状态（.NET 11 GA + CallRegistry/RedisCallRegistry + CallSession + ES 模块互操作 + Startup 拆分 + N1–N12 + 修复轮 F1–F14、G1–G22）。
 
 ## 1. 项目依赖图
 
@@ -341,4 +341,31 @@ SDP 协商现遵循 **perfect negotiation**：bridge 在 `onnegotiationneeded` �
 | F13 | 浏览器 SignalR UMD 3.1.31 → **11.0.0**（msgpack5.min.js 删除，协议 bundle 自带解析器）；真实浏览器 E2E 验证 |
 | F14 | 死代码清除：桥 `createOffer/createAnswer/chatReady/isMuted/whipActive/isSharing` 导出、`state.initiating`；C# `IsMutedAsync/WhipActiveAsync/IsSharingAsync`（`OnWhipStopped` 事件取代状态轮询）|
 
-当前测试基线：**132** unit/component（xUnit+Moq+bUnit）+ **2** 浏览器 E2E（真实 Chromium，登录→呼叫→聊天→质量→CDR 重载；三人 mesh 加入/部分挂断）。
+当前测试基线：**159** unit/component（xUnit+Moq+bUnit）+ **7** 集成（C13/G11 WebApplicationFactory，无浏览器）+ **4** 浏览器 E2E（真实 Chromium：1:1 全流程含 MessagePack 与 WHIP 未配置路径、三人 mesh 部分挂断、N9 房间隔离、N7 历史 reload）。
+
+## 15. 第二轮审查修复（G 系列，2026-12-27）
+
+| # | 项 → 处置 |
+|---|---|
+| G1(A1) | decline 不删 offer → 拒接记录吃主叫 pending 限额（Redis 下还被 Touch 无限续命）；decline 现移除 offer + 空表回归 |
+| G2(A2) | 被叫振铃无超时 → 与 R3 对称的自动拒接（toast + 释放铃声/标题），接听即取消 |
+| G3(A3) | 呼叫态互斥：通话/拨号中来的来电礼貌自动拒接；进入通话先释放 pending 来电 |
+| G4(A4) | CallTimer ≥1h 渲染 `h:mm:ss`（不再 60 分钟回绕）|
+| G5(A5) | 聊天改为“先投递后回显”：无一腿接收只告警，不再幻影已发送 |
+| G6(A6) | polite 端每次 ICE restart 获得一次性 reoffer 预算（单边失败的重启不再空转，glare 走 rollback）|
+| G7(A7) | Session.Chat 封顶 500（AppendChat 丢最旧）；JS connecting 队列封顶 50 |
+| G8(B8) | 房间名白名单（非法显式拒接，不再静默回落 Main）+ `Limits:MaxRooms`（Redis idx:rooms：预算/回收/快照自愈）|
+| G9(B9) | 房间内重名自动 `(2)` 后缀（大小写不敏感、≤32、re-join 稳定）|
+| G10(E25) | `Limits:MaxCallParticipants`（6）：JoinCall 两实现原子拒超限（Redis “FULL”）|
+| G11(C13) | 新 WowzaSample.Tests.Integration 项目（WebApplicationFactory，7 例）；Program 暴露 partial |
+| G12(C14) | 下行 payload 一律 `User.ToWire()` 拷贝（消锁外序列化撕裂）|
+| G13(B10) | GetRecentCalls 只回本人参与的记录 |
+| G14(B11) | ICdrWriter async-first；Postgres 去 sync-over-async，hub await 写 |
+| G15(B12) | /health = readiness（cdr 探针 + 条件 redis PING，Unhealthy→503）|
+| G16(C15) | 质量轮询单次 interop（`peerStatsAll` + 含 partnerId 的强类型数组）|
+| G17(C16) | 无 Redis 时桥不再空转 20s Touch RPC（`appConfig.distributed`）|
+| G18(C17) | 全部 Lua 收进类顶 const 区（KEYS/ARGV 注全；修一条 Lua 内 C# 式注释）|
+| G19(C18) | `Limits:PresenceTtlSeconds`（≥60 clamp，Redis TTL 可配）|
+| G20(C19) | WASM `InvariantGlobalization`（省 ICU；浏览器实测）|
+| G21(D20–23) | .gitattributes、MIT LICENSE+dependabot+CI 徽章、README 对齐、实现类 internal+IVT |
+| G22(E24–27) | Toast（aria-live/封顶/手动关）、离开大厅（LeaveAsync+复用 dotNetRef+可重入）、来电震动 |

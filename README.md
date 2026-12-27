@@ -72,7 +72,8 @@ AudioWebRTC/
 │   ├── Hubs/WebRTCHub.cs            # SignalR signaling hub
 │   ├── Services/                    # CallRegistry / RedisCallRegistry / UserListBroadcaster
 │   └── wwwroot/Scripts/             # signalingBridge.js + webrtcInterop.js (ES modules)
-├── WowzaSample.Tests/               # xUnit + Moq + bUnit (132 unit/component tests)
+├── WowzaSample.Tests/               # xUnit + Moq + bUnit (159 unit/component tests)
+├── WowzaSample.Tests.Integration/   # WebApplicationFactory pipeline tests (no browser)
 └── WowzaSample.Tests.E2E/           # Playwright browser flows (opt-in, E2E_ENABLED=1)
 ```
 
@@ -93,7 +94,7 @@ Open two browser tabs at `https://localhost:5001`, sign in with two different ac
 dotnet test
 ```
 
-Three layers: hub/session/registry **unit tests** + **bUnit** component tests (`dotnet test`, always on), an optional **Redis-backed registry suite** (set `WEBRTC_REDIS_CONNECTION`), and a **Playwright browser E2E** of the whole call flow (`WowzaSample.Tests.E2E`, opt-in):
+Four layers: hub/session/registry **unit tests** + **bUnit** component tests (`dotnet test`, always on), an optional **Redis-backed registry suite** (set `WEBRTC_REDIS_CONNECTION`), **integration tests** over the real pipeline via `WebApplicationFactory` (auth gate, antiforgery login, CSP, hub 401, health — no browser), and a **Playwright browser E2E** of the whole call flow (`WowzaSample.Tests.E2E`, opt-in):
 ```bash
 pwsh WowzaSample.Tests.E2E/bin/Debug/net11.0/playwright.ps1 install chromium
 E2E_ENABLED=1 dotnet test WowzaSample.Tests.E2E
@@ -160,5 +161,5 @@ Unset = in-process `CallRegistry` + single-instance broadcast.
 | Framework | ASP.NET Core 11.0.1 (GA) |
 | UI | Blazor Web App — static shell + interactive WebAssembly page (P16) |
 | Real-time | SignalR (signaling) + WebRTC (media) |
-| Testing | xUnit 2.9 + Moq 4.20 + bUnit 1.40 + Playwright E2E (132 unit/component + 2 browser flows) |
+| Testing | xUnit 2.9 + Moq 4.20 + bUnit 1.40 + WebApplicationFactory + Playwright E2E (159 unit/component + 7 integration + 4 browser flows) |
 | Browser APIs | getUserMedia, RTCPeerConnection, Web Audio API |
