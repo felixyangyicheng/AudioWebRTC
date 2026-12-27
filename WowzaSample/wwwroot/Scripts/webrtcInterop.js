@@ -152,14 +152,14 @@ async function peerConfig() {
     return { iceServers: servers };
 }
 
-    // Perf P12: with window.appConfig.nonTrickle = true, ICE candidates are NOT
-    // relayed one-by-one over the hub; instead createOffer/createAnswer wait
-    // (bounded) for gathering to finish, so the full candidate set rides inside
-    // the SDP — one hub round-trip per side instead of one per candidate.
-    // Trade-off: connection setup is delayed by the gathering time (usually
-    // 100–800 ms on good networks; the wait is capped below).
-    const NON_TRICKLE_GATHER_TIMEOUT_MS = 1500;
-    const gatherWaiters = {};
+// Perf P12: with window.appConfig.nonTrickle = true, ICE candidates are NOT
+// relayed one-by-one over the hub; instead setLocalDescription waits (bounded)
+// for gathering to finish, so the full candidate set rides inside the SDP —
+// one hub round-trip per side instead of one per candidate.
+// Trade-off: connection setup is delayed by the gathering time (usually
+// 100–800 ms on good networks; the wait is capped below).
+const NON_TRICKLE_GATHER_TIMEOUT_MS = 1500;
+const gatherWaiters = {};
 
 function isNonTrickle() {
     return !!(window.appConfig && window.appConfig.nonTrickle === true);

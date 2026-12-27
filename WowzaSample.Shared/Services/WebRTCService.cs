@@ -240,6 +240,10 @@ public class WebRTCService : IMediaBridge
         {
             if (_initialized)
             {
+                // Detach BEFORE teardown so late pc callbacks (close events
+                // arriving after the reference dies) hit the JS null-guard
+                // instead of invoking onto a disposed DotNetObjectReference.
+                await _module.InvokeVoidSafeAsync("setDotNetRef", new object?[] { null });
                 await _module.InvokeVoidSafeAsync("closeAllConnections");
                 await _module.InvokeVoidSafeAsync("stopLocalStream");
             }

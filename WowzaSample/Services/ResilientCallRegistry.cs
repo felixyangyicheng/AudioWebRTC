@@ -25,9 +25,10 @@ public sealed class ResilientCallRegistry : ICallRegistry, IAsyncDisposable
 {
     private const int MaxAttempts = 3;
 
+    // Delay applied BEFORE attempts 2 and 3 (the entry for a first try never
+    // exists: cleanup of the formerly unused leading TimeSpan.Zero).
     private static readonly TimeSpan[] Backoff =
     [
-        TimeSpan.Zero,
         TimeSpan.FromMilliseconds(100),
         TimeSpan.FromMilliseconds(300),
     ];
@@ -47,7 +48,7 @@ public sealed class ResilientCallRegistry : ICallRegistry, IAsyncDisposable
         {
             if (attempt > 1)
             {
-                await Task.Delay(Backoff[Math.Min(attempt - 1, Backoff.Length - 1)]);
+                await Task.Delay(Backoff[Math.Min(attempt - 2, Backoff.Length - 1)]);
             }
 
             try

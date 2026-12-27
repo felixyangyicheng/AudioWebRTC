@@ -41,18 +41,16 @@ namespace WowzaSample.Hubs
         }
 
         /// <summary>
-        /// Joins the lobby and returns the server-side connection id — with
-        /// skipNegotiation (P7/T2) the JS client cannot read connection.connectionId,
-        /// so the hub is the source of truth (E2E bug found by T1).
+        /// Joins a lobby room and returns the server-side connection id — with
+        /// skipNegotiation (P7/T2) the JS client cannot read
+        /// connection.connectionId, so the hub is the source of truth
+        /// (E2E bug found by T1).
+        /// An EMPTY return means the join was REJECTED (S3 lobby full / backend
+        /// down) — the client must treat it as a failed start, not a connection
+        /// (the human-readable reason still arrives via callDeclined).
+        /// N9: SignalR group membership scopes all room traffic.
         /// </summary>
-    /// <summary>
-    /// Joins a lobby room and returns the server-side connection id.
-    /// An EMPTY return means the join was REJECTED (S3 lobby full / backend
-    /// down) — the client must treat it as a failed start, not a connection
-    /// (the human-readable reason still arrives via callDeclined).
-    /// N9: SignalR group membership scopes all room traffic.
-    /// </summary>
-    public async Task<string> Join(string username, string room)
+        public async Task<string> Join(string username, string room)
     {
         room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim() is { Length: <= 32 } r ? r : "Main";
 
