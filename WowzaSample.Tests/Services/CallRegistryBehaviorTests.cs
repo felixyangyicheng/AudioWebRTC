@@ -22,6 +22,10 @@ public abstract class CallRegistryBehaviorTests
     protected virtual Task<ICallRegistry?> CreateWithRoomCapAsync(int maxRooms)
         => Task.FromResult<ICallRegistry?>(null);
 
+    /// <summary>E25 variant carrying a per-conference participant cap; null = skip.</summary>
+    protected virtual Task<ICallRegistry?> CreateWithCallCapAsync(int maxParticipants)
+        => Task.FromResult<ICallRegistry?>(null);
+
     protected virtual Task CleanupAsync(ICallRegistry registry) => Task.CompletedTask;
 
     private static User U(string name, string id) => new() { Username = name, ConnectionId = id };
@@ -276,6 +280,32 @@ public abstract class CallRegistryBehaviorTests
         }
         finally { await CleanupAsync(r); }
     }
+
+    [Fact]
+    public async Task JoinCall_RejectsWhenConferenceIsFull()
+    {
+        var r = await CreateWithCallCapAsync(3);
+        if (r is null) return;
+        try
+        {
+            static User UR(string name, string id) => new() { Username = name, ConnectionId = id };
+            var a = UR("A", "a");
+            var b = UR("B", "b");
+            var c = UR("C", "c");
+            var d = UR("D", "d");
+            foreach (var u in new[] { a, b, c, d })
+            {
+                Assert.True(await r.TryAddUserAsync(u));
+            }
+
+            Assert.True(await r.TryStartCallAsync(a, b));
+            Assert.NotNull(await r.JoinCallAsync(c, "a")); // now 3 members: at cap
+            Assert.Null(await r.JoinCallAsync(d, "a"));    // E25: 4th refused
+            Assert.NotNull(await r.JoinCallAsync(c, "a")); // idempotent re-join unaffected
+            Assert.True(await r.IsInCallAsync("d") == false);
+        }
+        finally { await CleanupAsync(r); }
+    }
 }
 
 public sealed class InMemoryCallRegistryBehaviorTests : CallRegistryBehaviorTests
@@ -287,6 +317,9 @@ public sealed class InMemoryCallRegistryBehaviorTests : CallRegistryBehaviorTest
 
     protected override Task<ICallRegistry?> CreateWithRoomCapAsync(int maxRooms)
         => Task.FromResult<ICallRegistry?>(new CallRegistry(maxRooms: maxRooms));
+
+    protected override Task<ICallRegistry?> CreateWithCallCapAsync(int maxParticipants)
+        => Task.FromResult<ICallRegistry?>(new CallRegistry(maxCallParticipants: maxParticipants));
 }
 
 /// <summary>
@@ -330,6 +363,18 @@ public sealed class RedisCallRegistryBehaviorTests : CallRegistryBehaviorTests
 
         return Task.FromResult<ICallRegistry?>(
             new RedisCallRegistry(Connection, $"{_prefix}rooms{Guid.NewGuid():N}:", maxRooms: maxRooms));
+    }
+
+    protected override Task<ICallRegistry?> CreateWithCallCapAsync(int maxParticipants)
+    {
+        if (Connection is null)
+        {
+            return Task.FromResult<ICallRegistry?>(null);
+        }
+
+        return Task.FromResult<ICallRegistry?>(
+            new RedisCallRegistry(Connection, $"{_prefix}calls{Guid.NewGuid():N}:",
+                maxCallParticipants: maxParticipants));
     }
 
     protected override async Task CleanupAsync(ICallRegistry registry)

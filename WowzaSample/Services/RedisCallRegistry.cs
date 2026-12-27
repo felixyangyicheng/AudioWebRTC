@@ -196,6 +196,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
     private readonly int _maxUsers;
     private readonly int _maxOffersPerCaller;
     private readonly int _maxRooms; // B8; 0 = unlimited
+    private readonly int _maxCallParticipants; // E25; 0 = unlimited
     private readonly TimeSpan _presenceTtl;
 
     /// <summary>Normalized connection string: tolerate Redis being down at
@@ -216,9 +217,10 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         int maxUsers = 0,
         int maxPendingOffersPerCaller = 0,
         int maxRooms = 0,
+        int maxCallParticipants = 0,
         TimeSpan? presenceTtl = null)
         : this(ConnectLazily(connectionString), ownsMultiplexer: true,
-            keyPrefix, maxUsers, maxPendingOffersPerCaller, maxRooms, presenceTtl)
+            keyPrefix, maxUsers, maxPendingOffersPerCaller, maxRooms, maxCallParticipants, presenceTtl)
     {
     }
 
@@ -232,9 +234,10 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         int maxUsers = 0,
         int maxPendingOffersPerCaller = 0,
         int maxRooms = 0,
+        int maxCallParticipants = 0,
         TimeSpan? presenceTtl = null)
         : this(multiplexer, ownsMultiplexer: false, keyPrefix, maxUsers,
-            maxPendingOffersPerCaller, maxRooms, presenceTtl)
+            maxPendingOffersPerCaller, maxRooms, maxCallParticipants, presenceTtl)
     {
     }
 
@@ -245,6 +248,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         int maxUsers,
         int maxPendingOffersPerCaller,
         int maxRooms,
+        int maxCallParticipants,
         TimeSpan? presenceTtl)
     {
         _mux = multiplexer;
@@ -259,6 +263,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         _maxUsers = maxUsers;
         _maxOffersPerCaller = maxPendingOffersPerCaller;
         _maxRooms = maxRooms;
+        _maxCallParticipants = maxCallParticipants;
         _presenceTtl = presenceTtl ?? TimeSpan.FromSeconds(120);
     }
 
@@ -450,13 +455,15 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
     }
 
     // M1 (mesh): join an existing member's call atomically.
-    // KEYS: c:{existing}, idx:calls ; ARGV: ttl, joinerId, joinerJson, callPrefix
-    // Returns the encoded array of OTHER members, or "BUSY"/"NOCALL".
+    // KEYS: c:{existing}, idx:calls ; ARGV: ttl, joinerId, joinerJson, callPrefix, maxParticipants
+    // Returns the encoded array of OTHER members, or "BUSY"/"NOCALL"/"FULL" (E25).
     private const string JoinCallLua = """
         local v = redis.call('GET', KEYS[1])
         if not v then return 'NOCALL' end
         if redis.call('EXISTS', ARGV[4] .. ARGV[2]) == 1 then return 'BUSY' end
         local call = cjson.decode(v)
+        local maxp = tonumber(ARGV[5])
+        if maxp > 0 and #call.users >= maxp then return 'FULL' end
         local others = {}
         local already = false
         for _, u in ipairs(call.users) do
@@ -484,6 +491,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
                 joiner.ConnectionId,
                 Serialize(joiner),
                 _p + "c:",
+                _maxCallParticipants,
             ]).ConfigureAwait(false);
 
         if (result.IsNull)
@@ -492,7 +500,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         }
 
         var raw = (string?)result;
-        return raw is null or "NOCALL" or "BUSY"
+        return raw is null or "NOCALL" or "BUSY" or "FULL"
             ? null
             : JsonSerializer.Deserialize<List<User>>(raw, JsonOpts);
     }

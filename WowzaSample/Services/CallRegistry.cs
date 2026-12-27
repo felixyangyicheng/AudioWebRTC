@@ -30,12 +30,18 @@ public sealed class CallRegistry : ICallRegistry
     private readonly int _maxOffersPerCaller;
     // B8: cap on DISTINCT rooms (groups/index entries a client could mint).
     private readonly int _maxRooms;
+    // E25: cap on members of ONE call — a mesh costs O(n) legs per participant
+    // (N² total connections + uplink); without a bound one lobby could wedge
+    // every browser in it. 0 = unlimited.
+    private readonly int _maxCallParticipants;
 
-    public CallRegistry(int maxUsers = 0, int maxPendingOffersPerCaller = 0, int maxRooms = 0)
+    public CallRegistry(int maxUsers = 0, int maxPendingOffersPerCaller = 0, int maxRooms = 0,
+        int maxCallParticipants = 0)
     {
         _maxUsers = maxUsers;
         _maxOffersPerCaller = maxPendingOffersPerCaller;
         _maxRooms = maxRooms;
+        _maxCallParticipants = maxCallParticipants;
     }
 
     public void AddUser(User user) => TryAddUser(user);
@@ -196,6 +202,11 @@ public sealed class CallRegistry : ICallRegistry
 
             if (!_callIndex.ContainsKey(joiner.ConnectionId))
             {
+                if (_maxCallParticipants > 0 && call.Users.Count >= _maxCallParticipants)
+                {
+                    return null; // E25: conference is full
+                }
+
                 call.Users.Add(joiner);
                 _callIndex[joiner.ConnectionId] = call;
             }

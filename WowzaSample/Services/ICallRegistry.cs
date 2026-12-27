@@ -48,7 +48,8 @@ public interface ICallRegistry
     /// M1 (mesh): atomically adds <paramref name="joiner"/> to the existing call of
     /// <paramref name="existingMemberId"/>. Returns the OTHER members (excluding the
     /// joiner), or null when that member is not in a call. Idempotent: a joiner who
-    /// is already a member gets the same list without duplicating.
+    /// is already a member gets the same list without duplicating. Null also when the
+    /// call is FULL (E25: implementation-side MaxCallParticipants budget).
     /// </summary>
     ValueTask<List<User>?> JoinCallAsync(User joiner, string existingMemberId);
 

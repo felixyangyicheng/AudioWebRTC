@@ -15,14 +15,17 @@ internal static partial class AppConfiguration
         var maxUsers = builder.Configuration.GetValue("Limits:MaxUsers", 500);
         var maxOffers = builder.Configuration.GetValue("Limits:MaxPendingOffersPerCaller", 3);
         var maxRooms = builder.Configuration.GetValue("Limits:MaxRooms", 50); // B8
+        var maxParticipants = builder.Configuration.GetValue("Limits:MaxCallParticipants", 6); // E25
 
         builder.Services.AddSingleton<ICallRegistry>(sp =>
         {
             ICallRegistry raw = string.IsNullOrWhiteSpace(redisConnection)
-                ? new CallRegistry(maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers, maxRooms: maxRooms)
+                ? new CallRegistry(maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers, maxRooms: maxRooms,
+                    maxCallParticipants: maxParticipants)
                 // The shared IConnectionMultiplexer is registered by AddAppSignalR.
                 : new RedisCallRegistry(sp.GetRequiredService<IConnectionMultiplexer>(),
-                    maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers, maxRooms: maxRooms);
+                    maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers, maxRooms: maxRooms,
+                    maxCallParticipants: maxParticipants);
 
             // T (Redis failover): retry transient backend faults with a short
             // backoff, then surface CallStateUnavailableException which the
