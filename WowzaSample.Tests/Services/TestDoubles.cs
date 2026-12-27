@@ -54,8 +54,11 @@ internal sealed class FakeMedia : IMediaBridge
     public Task<bool> SendChatAsync(string partnerId, string text)
     {
         Calls.Add($"chat:{partnerId}:{text}");
-        return Task.FromResult(true);
+        return Task.FromResult(ChatOpens);
     }
+
+    /// <summary>false = channel exists but is neither open nor queueable (A5).</summary>
+    public bool ChatOpens { get; set; } = true;
 
     public Task RaiseIce(string partnerId, string? json)
         => OnIceCandidate?.Invoke(partnerId, json) ?? Task.CompletedTask;

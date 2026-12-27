@@ -441,13 +441,26 @@ public sealed class CallSession : IAsyncDisposable
             return;
         }
 
-        Chat = [.. Chat, new ChatLine(MyConnectionId ?? "", _signaling.MyUsername ?? "me", trimmed, DateTime.UtcNow)];
-        Notify();
-
+        // FIX: hand to the legs FIRST — the old order echoed the line locally
+        // even when no DataChannel would take it (message visibly "sent",
+        // actually lost).
+        var accepted = 0;
         foreach (var partner in Partners)
         {
-            await _media.SendChatAsync(partner.ConnectionId, trimmed);
+            if (await _media.SendChatAsync(partner.ConnectionId, trimmed))
+            {
+                accepted++;
+            }
         }
+
+        if (accepted == 0)
+        {
+            _toast.ShowWarning("No chat channel is open for this call yet — message not sent.");
+            return;
+        }
+
+        Chat = [.. Chat, new ChatLine(MyConnectionId ?? "", _signaling.MyUsername ?? "me", trimmed, DateTime.UtcNow)];
+        Notify();
     }
 
     private async Task OnIncomingCallAsync(User caller)

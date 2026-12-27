@@ -593,6 +593,24 @@ public class CallSessionTests
     }
 
     [Fact]
+    public async Task SendChat_WhenNoLegAccepts_WarnsWithoutEchoing()
+    {
+        var (session, media, signaling, toasts) = CreateSession();
+        media.ChatOpens = false;
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await session.SendChatAsync("ghosted");
+
+            Assert.Empty(session.Chat); // A5: no phantom echo for an undeliverable line
+            Assert.Contains(toasts, t => t.Type == ToastType.Warning && t.Text.Contains("No chat channel"));
+        }
+    }
+
+    [Fact]
     public async Task SendChat_IgnoresEmptyOversizedAndIdle()
     {
         var (session, media, signaling, _) = CreateSession();
