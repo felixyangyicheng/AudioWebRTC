@@ -30,7 +30,7 @@ Browser                                  Server
 - **Screen sharing (N10)** — getDisplayMedia video track added to every live leg, per-partner video lanes
 - **Rooms (N9)** — named lobbies; presence, dialing and deltas are room-scoped
 - **TURN REST (N11)** — optional ephemeral HMAC credentials (`Turn:ApiKey`) instead of static secrets
-- **CDR** — every destroyed call recorded to SQLite (`Sqlite:Path`): participants, start/end, duration, reason; lobby "Recent Calls" panel
+- **CDR** — every destroyed call recorded to SQLite (`Sqlite:Path`, on by default: `cdr.db`; set it to an empty string to disable; PostgreSQL via `Postgres:ConnectionString` for multi-instance): participants, start/end, duration, reason; lobby "Recent Calls" panel shows only YOUR calls (B10)
 - **Wowza (W1)** — optional WHIP ingest publish of the mic (`Wowza:IngestUrl`), CSP-pinned
 - **CallRegistry** (`Services/CallRegistry.cs`) — thread-safe singleton for users/calls/offers; compound ops (`TryStartCall`, `LeaveCall`) are atomic
 - **Distributed option** — set the `SignalR:Redis` config key and hub state moves to `RedisCallRegistry` (Lua-atomic compound ops, perf/scale P15)
