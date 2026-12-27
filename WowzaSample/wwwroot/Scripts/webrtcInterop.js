@@ -318,15 +318,6 @@ export function toggleMute() {
     return false;
 }
 
-/** Check if currently muted */
-export function isMuted() {
-    if (state.localStream) {
-        const audioTracks = state.localStream.getAudioTracks();
-        return audioTracks.length > 0 && !audioTracks[0].enabled;
-    }
-    return false;
-}
-
 // ── Ringtone (Web Audio) ──
 //
 // Perf P10: the AudioContext is created once and kept alive for the whole
@@ -612,10 +603,6 @@ export function whipStop() {
     return true;
 }
 
-export function whipActive() {
-    return !!whip;
-}
-
 /** Set remote SDP description */
 export async function setRemoteDescription(partnerId, sdpJson) {
     const pc = requireConnection(partnerId);
@@ -730,10 +717,6 @@ export function stopShare() {
     shareStream = null;
     console.log("WebRTC: screen sharing stopped");
     return true;
-}
-
-export function isSharing() {
-    return !!shareStream;
 }
 
 /** Close a specific peer connection */

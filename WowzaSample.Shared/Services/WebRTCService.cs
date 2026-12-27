@@ -62,13 +62,6 @@ public class WebRTCService : IMediaBridge
         return await module.InvokeSafeAsync<bool>("toggleMute");
     }
 
-    /// <summary>Check if microphone is muted.</summary>
-    public async Task<bool> IsMutedAsync()
-    {
-        var module = await EnsureInitializedAsync();
-        return await module.InvokeSafeAsync<bool>("isMuted");
-    }
-
     /// <summary>Play incoming call ringtone.</summary>
     public async Task PlayRingtoneAsync()
     {
@@ -187,13 +180,6 @@ public class WebRTCService : IMediaBridge
         await module.InvokeVoidSafeAsync("whipStop");
     }
 
-    /// <summary>Whether a WHIP publish is currently up.</summary>
-    public async Task<bool> WhipActiveAsync()
-    {
-        var module = await EnsureInitializedAsync();
-        return await module.InvokeSafeAsync<bool>("whipActive");
-    }
-
     /// <summary>Raised when a live WHIP publish died inside the bridge.</summary>
     public event Action? OnWhipStopped;
 
@@ -230,13 +216,6 @@ public class WebRTCService : IMediaBridge
     {
         var module = await EnsureInitializedAsync();
         await module.InvokeVoidSafeAsync("stopShare");
-    }
-
-    /// <summary>Whether a display share is currently live.</summary>
-    public async Task<bool> IsSharingAsync()
-    {
-        var module = await EnsureInitializedAsync();
-        return await module.InvokeSafeAsync<bool>("isSharing");
     }
 
     // ── Helpers ──

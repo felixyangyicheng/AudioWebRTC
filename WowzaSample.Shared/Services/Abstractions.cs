@@ -91,7 +91,6 @@ public interface IMediaBridge : IAsyncDisposable
     Task<bool> WhipPublishAsync();
 
     Task WhipStopAsync();
-    Task<bool> WhipActiveAsync();
 
     /// <summary>Raised when the bridge reports a live WHIP publish has died
     /// (ICE failure / ingest closed) so the session UI can resync.</summary>
@@ -106,5 +105,4 @@ public interface IMediaBridge : IAsyncDisposable
     Task<bool> StartShareAsync();
 
     Task StopShareAsync();
-    Task<bool> IsSharingAsync();
 }
