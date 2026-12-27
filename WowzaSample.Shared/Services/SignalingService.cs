@@ -55,7 +55,9 @@ public class SignalingService : ISignaling
 
         MyUsername = username;
         _room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim();
-        _dotNetRef = DotNetObjectReference.Create(this);
+        // E26: created once and REUSED across leave/re-join cycles (disposing
+        // it mid-teardown would race the bridge's onclose → OnDisconnected).
+        _dotNetRef ??= DotNetObjectReference.Create(this);
 
         var module = await ModuleAsync();
         var connectionId = await module.InvokeSafeAsync<string>(
@@ -109,6 +111,17 @@ public class SignalingService : ISignaling
             var module = await ModuleAsync();
             await module.InvokeVoidSafeAsync("invoke", "Join", MyUsername, _room);
         }
+    }
+
+    /// <summary>E26: graceful lobby exit — the JS bridge stops the connection
+    /// (stopRequested suppresses its cold-reconnect backoff) so the hub sees a
+    /// normal disconnect; StartAsync can run again afterwards.</summary>
+    public async Task LeaveAsync()
+    {
+        var module = await ModuleAsync();
+        await module.InvokeVoidSafeAsync("stop");
+        _started = false;
+        MyConnectionId = null;
     }
 
     public async Task SendSignalAsync(string signal, string targetConnectionId)

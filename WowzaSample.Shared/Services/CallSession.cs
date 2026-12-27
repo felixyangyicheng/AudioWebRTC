@@ -239,6 +239,25 @@ public sealed class CallSession : IAsyncDisposable
         Notify();
     }
 
+    /// <summary>E26: leave the lobby entirely — hang up if needed, drop the
+    /// signaling connection, release the microphone. StartAsync can run again
+    /// (the UI re-shows the name prompt).</summary>
+    public async Task LeaveLobbyAsync()
+    {
+        if (Phase != CallPhase.Idle)
+        {
+            await HangUpAsync();
+        }
+
+        CancelIncomingTimeout();
+        _incomingCaller = null;
+        await _signaling.LeaveAsync();
+        await ReleaseMicAsync();
+        ResetCallState();
+        SetTransport(TransportState.Disconnected, "Left the lobby.");
+        Notify();
+    }
+
     // ── W1: Wowza WHIP ingest toggle ──
 
     public async Task ToggleWowzaPublishAsync()

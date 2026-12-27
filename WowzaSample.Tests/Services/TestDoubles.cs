@@ -125,6 +125,7 @@ internal sealed class FakeSignaling : ISignaling
     public Task AnswerCallAsync(bool accept, string callerConnectionId) { Calls.Add($"AnswerCall:{accept}:{callerConnectionId}"); return Task.CompletedTask; }
     public Task HangUpAsync() { Calls.Add("hangup"); return Task.CompletedTask; }
     public Task RejoinAsync() { Calls.Add("rejoin"); return Task.CompletedTask; }
+    public Task LeaveAsync() { Calls.Add("leave"); return Task.CompletedTask; }
     public Task SendSignalAsync(string signal, string targetConnectionId) { Calls.Add($"signal:{signal}:{targetConnectionId}"); return Task.CompletedTask; }
 
     // CDR: canned recent-calls response.

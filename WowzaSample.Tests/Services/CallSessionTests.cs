@@ -910,6 +910,33 @@ public class CallSessionTests
         }
     }
 
+    [Fact]
+    public async Task LeaveLobby_HangsUpReleasesMicAndAllowsRejoin()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice", "Lounge");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await session.LeaveLobbyAsync();
+
+            Assert.Contains("hangup", signaling.Calls);      // hub state released
+            Assert.Contains("leave", signaling.Calls);       // browser connection stopped
+            Assert.Contains("closeAll", media.Calls);
+            Assert.Contains("stopLocalStream", media.Calls); // mic freed
+            Assert.Equal(CallPhase.Idle, session.Phase);
+            Assert.Equal(TransportState.Disconnected, session.Transport);
+
+            // re-join through the same session/bridge
+            await session.StartAsync("/hub", "alice", "Lounge");
+
+            Assert.Equal(2, signaling.Calls.Count(c => c.StartsWith("start:")));
+            Assert.Equal(TransportState.Connected, session.Transport);
+        }
+    }
+
     // ────────────────────────── Test doubles ──────────────────────────
     // (FakeMedia / FakeSignaling now live in TestDoubles.cs — T7.)
 }

@@ -35,6 +35,9 @@ public interface ISignaling : IAsyncDisposable
     Task AnswerCallAsync(bool accept, string callerConnectionId);
     Task HangUpAsync();
     Task RejoinAsync();
+    /// <summary>E26: graceful lobby exit (stop the browser SignalR connection;
+    /// a later StartAsync reconnects cleanly).</summary>
+    Task LeaveAsync();
     Task SendSignalAsync(string signal, string targetConnectionId);
 
     /// <summary>CDR: recent completed calls for the lobby panel.</summary>

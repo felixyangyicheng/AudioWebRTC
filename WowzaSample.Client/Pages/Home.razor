@@ -123,6 +123,13 @@
             <button type="button" class="btn btn-dark">
                 Connection Type <span class="badge badge-secondary">Audio</span>
             </button>
+            @* E26: explicit lobby exit (hub-side removal happens through the
+               connection close; the mic is released, the prompt returns). *@
+            <button type="button" class="btn" @onclick="LeaveLobbyClicked"
+                    disabled="@(Session.Transport != TransportState.Connected)"
+                    aria-label="Leave lobby">
+                Leave Lobby
+            </button>
         </div>
 
         @* CDR: most recent completed calls (best-effort, hub-sourced). *@
@@ -344,6 +351,14 @@
             await Session.AcceptIncomingAsync();
         else
             await Session.DeclineIncomingAsync();
+    }
+
+    // ── E26: leave + re-join ──
+
+    private async Task LeaveLobbyClicked()
+    {
+        await Session.LeaveLobbyAsync();
+        _showNamePrompt = true; // StartAsync runs again on the next submit
     }
 
     // ── Cleanup ──
