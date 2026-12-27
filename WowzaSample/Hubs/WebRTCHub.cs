@@ -249,6 +249,12 @@ namespace WowzaSample.Hubs
             // Send a decline message if the callee said no
             if (acceptCall == false)
             {
+                // FIX: the offer had to die with the decline. Left behind, it
+                // (a) kept counting against the CALLER's pending-offer cap (S3)
+                // — three declines and a user could not dial anyone without a
+                // reload — and (b) in Redis mode the caller's Touch heartbeat
+                // renewed that stale offer's TTL forever.
+                await _registry.RemoveOfferAsync(targetUser.ConnectionId, callingUser.ConnectionId);
                 await Clients.Client(targetConnectionId).callDeclined(callingUser, string.Format("{0} did not accept your call.", callingUser.Username));
                 return;
             }

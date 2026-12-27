@@ -319,6 +319,7 @@ public class WebRTCHubTests
         await hub.AnswerCall(false, CallerId);
 
         Assert.Empty(b.Registry.SnapshotCalls());
+        Assert.Empty(b.Registry.SnapshotOffers()); // A1: declined offers must not linger on the caller's cap
 
         var callerProxy = b.ClientProxies[CallerId];
         callerProxy.Verify(
