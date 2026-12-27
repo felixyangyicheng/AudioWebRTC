@@ -1,6 +1,6 @@
 # CodeGraph — AudioWebRTC (WowzaSample)
 
-代码结构 / 依赖 / 调用流图谱。反映 2026-12-25 优化后状态（.NET 11 GA + CallRegistry + CallSession + ES 模块互操作 + Startup 拆分）。
+代码结构 / 依赖 / 调用流图谱。反映 2026-12-27 状态（.NET 11 GA + CallRegistry/RedisCallRegistry + CallSession + ES 模块互操作 + Startup 拆分 + N1–N11 + 缺陷修复轮 F1–F14）。
 
 ## 1. 项目依赖图
 
@@ -10,13 +10,15 @@ graph TD
         S["WowzaSample.Shared<br/>(classlib · net11.0)<br/>Models + IWebRTCHub +<br/>CallSession + 桥 + ToastService"]
         C["WowzaSample.Client<br/>(Blazor WASM · net11.0)<br/>Home + Dialogs + CallTimer<br/>(interactive 页,P16)"]
         W["WowzaSample<br/>(SDK.Web · net11.0)<br/>静态壳 SSR + SignalR Hub<br/>+ Registry/Broadcaster"]
-        T["WowzaSample.Tests<br/>(xUnit + Moq + bUnit · 66 tests)"]
+        T["WowzaSample.Tests<br/>(xUnit + Moq + bUnit · 132 tests)"]
+        E["WowzaSample.Tests.E2E<br/>(Playwright · 2 browser flows)"]
     end
     W -->|ProjectReference| C
     W -->|ProjectReference| S
     C -->|ProjectReference| S
     T -->|ProjectReference| W
     T -->|ProjectReference| S
+    E -->|dotnet run host| W
     W -.->|PackageReference| P1["Components.WebAssembly.Server 11.0.1<br/>SignalR.StackExchangeRedis 11.0.1(可选 backplane)"]
     C -.-> P2["Components.WebAssembly + DevServer 11.0.1"]
     T -.-> P3["xunit 2.9.3 · Moq 4.20 · Test.Sdk 17.14.1"]
@@ -57,7 +59,7 @@ graph LR
 - **UI 不含业务逻辑**：`CallSession` 持有 `TransportState`/`CallPhase` 状态机，Home 仅渲染。
 - **Hub 状态全部锁内访问**：`CallRegistry` 提供复合原子操作（`TryStartCall`、`LeaveCall`、`RemoveOffer`），杜绝并发撕裂。
 - **JS 互操作只经 ES 模块 + 中央守卫**（`JsInteropGuard`），断开连接时静默降级（BL0016-clean）。
-- `SignalR:Redis` 配置键存在时启用 Redis backplane（广播跨实例）；`CallRegistry` 仍是单进程域状态，多实例写扩展需换分布式存储。
+- `SignalR:Redis` 配置键存在时同时启用 Redis backplane（广播跨实例）与 `RedisCallRegistry` 分布式域状态（Lua 原子复合操作 + TTL 自愈），共享同一个 ConnectionMultiplexer。
 
 ## 3. 类型图（C#）
 
@@ -77,11 +79,13 @@ classDiagram
     }
     class WebRTCHub {
         <<Hub~IWebRTCHub~>>
-        +Join(string) Task
+        +Join(string username, string room) Task~string~
         +CallUser(string targetConnId) Task
         +AnswerCall(bool, string targetConnId) Task
         +HangUp() Task
         +SendSignal(string, string) Task
+        +Touch() ValueTask
+        +GetRecentCalls() Task~List~CallSummary~~
         +OnDisconnectedAsync(Exception) Task
     }
     class CallRegistry {
@@ -89,28 +93,32 @@ classDiagram
         -Dictionary~string,User~ _users
         -List~UserCall~ _calls
         -List~CallOffer~ _offers
+        -Dictionary~string,UserCall~ _callIndex
         +TryStartCall(User,User) bool
-        +LeaveCall(string) List~User~
+        +LeaveCall(string) LeaveOutcome
+        +JoinCall(User,string) List~User~
         +RemoveOffer(callerId,calleeId) int
-        +GetUserListSnapshot() List~User~
+        +GetUserListSnapshot(room) List~User~
         +AreInSameCall(string,string) bool
     }
     class CallSession {
         <<scoped · 状态机>>
         +Transport : TransportState
         +Phase : CallPhase
-        +Users / Partner / Muted / RtcConnected / Duration
+        +Users / Partners / Muted / RtcConnected / Quality / Chat / RecentCalls
         +event Changed / IncomingCallReceived / StartFailed
-        +StartAsync(hubUrl, username) Task
+        +StartAsync(hubUrl, username, room) Task
         +CallAsync(User) / AcceptIncomingAsync() / DeclineIncomingAsync()
-        +HangUpAsync() / ToggleMuteAsync()
+        +HangUpAsync() / ToggleMuteAsync() / ToggleWowzaPublishAsync() / ToggleShareAsync() / SendChatAsync()
     }
     class ISignaling { <<interface>> }
     class IMediaBridge {
         <<interface>>
         +SetTitleAsync(string) Task
-        +CreateOfferAsync/CreateAnswerAsync/SetRemoteDescriptionAsync
-        +AddIceCandidateAsync/ToggleMuteAsync/PlayRingtoneAsync
+        +CreatePeerConnectionAsync(connId, polite) / SetRemoteDescriptionAsync / AddIceCandidateAsync
+        +CloseConnectionAsync / CloseAllConnectionsAsync / StopLocalStreamAsync / GetPeerStatsJsonAsync
+        +SendChatAsync / StartShareAsync / StopShareAsync / WhipPublishAsync / WhipStopAsync
+        +events OnIceCandidate / OnPeerState / OnLocalDescription / OnChat / OnWhipStopped
     }
     class SignalingService { <<IJSObjectReference 模块桥>> }
     class WebRTCService { <<IJSObjectReference 模块桥>> }
@@ -172,12 +180,13 @@ sequenceDiagram
 
 | C# 侧 (调用方) | 模块函数 (signalingBridge.js) | JS→.NET 回调 id | C# 接收 ([JSInvokable]) |
 |---|---|---|---|
-| `SignalingService.StartAsync` | `start(hubUrl, ref, username)` | `OnUserListUpdated` | `OnUserListUpdatedFromJS` |
+| `SignalingService.StartAsync` | `start(hubUrl, ref, username, room)` | `OnUserListUpdated` | `OnUserListUpdatedFromJS` |
 | `SignalingService.CallUserAsync` | `invoke("CallUser", id)` | `OnIncomingCall` | `OnIncomingCallFromJS` |
 | `SignalingService.AnswerCallAsync` | `invoke("AnswerCall", accept, id)` | `OnCallAccepted` / `OnCallDeclined` | `OnCall*FromJS` |
 | `SignalingService.HangUpAsync` | `invoke("HangUp")` | `OnCallEnded` / `OnSignalReceived` | `OnCallEndedFromJS` 等 |
-| `SignalingService.RejoinAsync` | `invoke("Join", username)` | `OnReconnecting` / `OnReconnected` / `OnDisconnected` | 同名 FromJS ×3 |
-| `WebRTCService.*` ×13 | `setDotNetRef/getUserMedia/createPeerConnection/createOffer/createAnswer/setRemoteDescription/addIceCandidate/toggleMute/isMuted/playRingtone/stopRingtone/closeConnection(s)/stopLocalStream/setTitle` | `OnIceCandidate(partnerId, json)` | `WebRTCService.OnIceCandidateFromJS` |
+| `SignalingService.RejoinAsync` | `invoke("Join", username, room)` | `OnReconnecting` / `OnReconnected` / `OnDisconnected` | 同名 FromJS ×3 |
+| `SignalingService.Touch`（经 bridge `invoke("Touch")` 20 s 心跳） | `invoke("Touch")` | — | — |
+| `WebRTCService.*` | `setDotNetRef/getUserMedia/stopLocalStream/createPeerConnection/setRemoteDescription/addIceCandidate/toggleMute/playRingtone/stopRingtone/closeConnection/closeAllConnections/setTitle/sendChat/peerStats/startShare/stopShare/whipPublish/whipStop` | `OnIceCandidate(partnerId, json)` / `OnPeerState` / `OnLocalDescription` / `OnChat` / `OnWhipState` | `WebRTCService` 同名 `[JSInvokable]` ×5 |
 
 > ⚠️ 教训：JS 的 `invokeMethodAsync(id)` 必须与 `[JSInvokable("id")]` 完全一致。默认取方法名曾导致 10 个回调全部静默失效（提交 0bb7b02 修复）。
 
@@ -185,9 +194,12 @@ sequenceDiagram
 
 | Hub 方法 (server-bound) | 校验分支 | 下行事件 (client-bound) |
 |---|---|---|
-| `Join(username)` | — | `updateUserList` → All |
-| `CallUser(string targetId)` | target 离线 | `callDeclined("has left")` |
-| | target 忙 | `callDeclined("already in a call")` |
+| `Join(username, room)` | 名字非 1–32 字符 / lobby 满（S3）/ 后端不可用（T） | `callDeclined` → caller，返回 EMPTY id（客户端视为启动失败） |
+| | OK | `updateUserList`（仅 caller 的本房间全量）+ 入 SignalR group + 增量广播 |
+| `CallUser(string targetId)` | target 离线/跨房间 | `callDeclined("has left"/"different room")` |
+| | target 忙 · caller 空闲同房间 | `JoinCall` 原子合并（M1）：`callJoined` → 各成员，`callStarted` → caller |
+| | target 忙（不可加入） | `callDeclined("already in a call")` |
+| | caller pending 超限（S3） | `callDeclined("too many pending calls")` |
 | | OK | `incomingCall` → target；`AddOffer` |
 | `AnswerCall(bool, string targetId)` | 应答者已消失 | （静默返回） |
 | | caller 离线 | `callEnded("has left")` |
@@ -198,7 +210,9 @@ sequenceDiagram
 | `HangUp()` | 在通话中（`LeaveCall` 原子）| `callEnded("has hung up")` → 对端 |
 | | 任意 | 清本端 offers；`updateUserList` |
 | `SendSignal(sdpOrCandidate, targetId)` | 双方同在一通话（`AreInSameCall`）| `receiveSignal` → target |
-| `OnDisconnectedAsync` | — | 复用 `HangUp()` + `RemoveUser` + `updateUserList` |
+| `OnDisconnectedAsync` | — | 复用 `HangUpCore("disconnect")`（含 CDR）+ `RemoveUser` + 增量广播 |
+| `Touch()` | — | 无（仅续期 Redis TTL，C1） |
+| `GetRecentCalls()` | — | 返回值：CDR 最近 10 条 |
 
 ## 7. 服务器装配（Startup/ 分部文件）
 
@@ -217,9 +231,9 @@ Startup/Startup.Endpoints.cs  ← MapAppEndpoints  /Hubs/WebRTCHub + Razor compo
 
 | 路径 | 状态 |
 |---|---|
-| `Scripts/signalingBridge.js` · `Scripts/webrtcInterop.js` | ✅ 在用（ES 模块，按需 import） |
-| `lib/signalr.min.js` | ✅ 在用（**@microsoft/signalr 3.1.31** UMD，signalingBridge 按需注入，P11） |
-| `lib/msgpack5.min.js` + `lib/signalr-protocol-msgpack.min.js` | ✅ 在用（MessagePack 协议，3.1.31；bridge 特性检测，失败自动回退 JSON） |
+| `Scripts/signalingBridge.js` · `Scripts/webrtcInterop.js` | ✅ 在用（ES 模块，按需 import；`node --check` 语法闸门可本地跑） |
+| `lib/signalr.min.js` | ✅ 在用（**@microsoft/signalr 11.0.0** UMD `signalR` 全局，signalingBridge 按需注入，P11） |
+| `lib/signalr-protocol-msgpack.min.js` | ✅ 在用（MessagePack 协议 **11.0.0**：挂载 `signalR.protocols.msgpack`、自带 @msgpack/msgpack 解析器——旧 3.1 时代的 msgpack5.min.js 已删除；bridge 特性检测，失败自动回退 JSON） |
 | `Content/site-bootstrap.css`（5.1 KB） | ✅ 在用（W1：手制 Bootstrap-3 子集，替代 138 KB 原包） |
 | `Content/bootstrap-icons`（980 B woff2） | ✅ 在用（P13：6 字形子集） |
 | `Content/Site.css` | ✅ 在用（W1 同步清掉 MVC 死规则，补基础排版） |
@@ -293,3 +307,38 @@ Startup/Startup.Endpoints.cs  ← MapAppEndpoints  /Hubs/WebRTCHub + Razor compo
 | 测试 | E2E | 三人 mesh 加入 + 部分挂断 + P2P 聊天 + CDR 重载展示 + WHIP 未配置路径全部浏览器级验证；单元 109 |
 
 SDP 协商现遵循 **perfect negotiation**：bridge 在 `onnegotiationneeded` 里生成 offer/answer 经 `OnLocalDescription` 交 .NET 走 hub 中继；碰撞时仅 polite 端（应答者）回滚。信令帧格式：SDP = `{type,sdp}` 本体，ICE = `{candidate:…|null}`。
+
+## 13. 规模与体验层（N 系列，2026-12-26/27）
+
+| # | 位置 | 内容 |
+|---|---|---|
+| N1 | `CdrService` | PostgreSQL CDR 写入器（`Postgres:ConnectionString` 优先于 SQLite，多实例共享一份记录）|
+| N2/N8 | `ThrottlingHubFilter` | 每连接令牌桶 + connectionId 日志作用域；**修复：超预算时的 `{type,sdp}` 帧不再被丢**（丢 SDP 会永久卡死一条腿，候选/Touch 仍可丢）|
+| N3 | `RedisCallRegistry` | `{webrtc}` hash tag → Redis Cluster 单槽兼容 |
+| N4 | E2E | Playwright tracing + CI 失败工件上传 |
+| N5/N6 | 桥 + `CallSession` | 失败后一次自动 `restartIce`；每腿质量面板（RTT/丢包/码率/抖动，5 s 轮询；**丢包改为区间测量**，经 `PeerStatsWire` 强类型解析）|
+| N7 | Home + 桥 | 聊天转录 localStorage 持久化（**修复：合并追加而非整表覆盖**——旧逻辑首条消息即冲掉历史、挂断再写空）|
+| N9 | 全链路 | 大厅房间：`Join(username, room)` + SignalR group 定向增量；**修复：Rejoin 携带房间** |
+| N10 | 桥 + session | 屏幕共享（视频轨注入每条活动腿）|
+| N11 | `Startup.Auth` + 桥 + `MainLayout` | TURN REST API（`Turn:ApiKey` → `/api/turn-credentials`，RFC 9304 HMAC 临时凭证，桥缓存）+ 可选共享登录密码（`Auth:Password`）；`window.appConfig` 从 `<head>` 移入 `MainLayout`（登录页不再泄露 TURN 凭证，占位 TURN 视为未配置）|
+
+## 14. 缺陷修复轮（F 系列，2026-12-27 审查）
+
+| # | 缺陷 → 修复 |
+|---|---|
+| F1 | Redis `Touch` Lua 对 `c:` 前缀做 GET（而非 `c:{connId}`）→ 通话 key TTL 从不续期，>120 s 的通话中继静默失效；现以真实 key 为 KEYS[2] |
+| F2 | `RejoinAsync` 丢失 room → 重连回到 Main（见 N9）|
+| F3 | N7 历史覆盖（见 N7）|
+| F4 | `stopRingtone` 只改频率不改增益 → P10 常驻振荡器首次来电后 440 Hz 长鸣；现 gain 节点门控（0/0.15），且 `playRingtone` 先终止旧 beep 链 |
+| F5 | WHIP 腿 `iceServers: []`（只能直连 Wowza）→ 复用 `peerConfig()`；发布自行死亡时桥经 `OnWhipState` 上报，`CallSession.PublishingToWowza` 对账并 toast |
+| F6 | 节流丢 SDP 死锁（见 N2）|
+| F7 | 振铃期间第二路来电覆盖单槽 `_incomingCaller`，首路成孤儿 → 自动 decline 旧路再接新 |
+| F8 | `ontrack` 早于 Blazor 渲染 partner 分轨即丢流 → 待挂队列 + MutationObserver 冲刷（R1 的媒体版）|
+| F9 | lobby 满/后端 down 时 `Join` 仍返回 connectionId → UI 显示 Connected；现返回 **EMPTY**，客户端关连接并走启动失败重试路径 |
+| F10 | hub `Join` 校验显示名 1–32 字符（登录上限此前只在表单侧）|
+| F11 | 断线终态释放麦克风（closeAll + stopLocalStream），下次拨号惰性重取；桥 `getUserMedia` 先停旧流防轨道泄漏 |
+| F12 | 共享单 Redis multiplexer；`ResilientCallRegistry` 转发 Dispose（此前内层 registry 释放从不执行）|
+| F13 | 浏览器 SignalR UMD 3.1.31 → **11.0.0**（msgpack5.min.js 删除，协议 bundle 自带解析器）；真实浏览器 E2E 验证 |
+| F14 | 死代码清除：桥 `createOffer/createAnswer/chatReady/isMuted/whipActive/isSharing` 导出、`state.initiating`；C# `IsMutedAsync/WhipActiveAsync/IsSharingAsync`（`OnWhipStopped` 事件取代状态轮询）|
+
+当前测试基线：**132** unit/component（xUnit+Moq+bUnit）+ **2** 浏览器 E2E（真实 Chromium，登录→呼叫→聊天→质量→CDR 重载；三人 mesh 加入/部分挂断）。
