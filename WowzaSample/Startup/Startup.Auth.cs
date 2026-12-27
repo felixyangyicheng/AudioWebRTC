@@ -96,7 +96,14 @@ internal static partial class AppConfiguration
             await http.SignInAsync(AuthScheme, new ClaimsPrincipal(identity),
                 new AuthenticationProperties { IsPersistent = true });
 
-            return Results.Redirect("/");
+            // FIX: honor a local returnUrl captured by the login gate.
+            var returnUrl = http.Request.Query["returnUrl"].ToString();
+            var target = returnUrl.Length > 0 && returnUrl.StartsWith('/')
+                && !returnUrl.StartsWith("//", StringComparison.Ordinal)
+                && !returnUrl.StartsWith("/account", StringComparison.OrdinalIgnoreCase)
+                ? returnUrl
+                : "/";
+            return Results.Redirect(target);
         }).AllowAnonymous().RequireRateLimiting("login");
 
         app.MapPost("/account/logout", async (HttpContext http) =>
@@ -110,7 +117,7 @@ internal static partial class AppConfiguration
 
             await http.SignOutAsync(AuthScheme);
             return Results.Redirect("/login");
-        }).AllowAnonymous();
+        }).AllowAnonymous().RequireRateLimiting("login"); // FIX: logout was never rate limited
 
         // N11: TURN REST API — ephemeral HMAC credentials (RFC 9304 aezt).
         app.MapGet("/api/turn-credentials", (HttpContext http) =>

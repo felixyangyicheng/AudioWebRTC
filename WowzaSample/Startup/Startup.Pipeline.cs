@@ -80,7 +80,10 @@ internal sealed class RequireAuthenticationMiddleware
     public Task InvokeAsync(HttpContext http)
         => http.User.Identity?.IsAuthenticated == true
             ? _next(http)
-            : Results.Redirect("/login").ExecuteAsync(http);
+            // FIX: carry the intended destination (path+query) so sign-in returns
+            // the visitor where they were headed instead of always "/".
+            : Results.Redirect($"/login?returnUrl={Uri.EscapeDataString(http.Request.Path + http.Request.QueryString)}")
+                .ExecuteAsync(http);
 }
 
 internal static partial class AppConfiguration

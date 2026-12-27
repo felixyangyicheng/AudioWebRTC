@@ -15,7 +15,7 @@
             {
                 <div class="alert">Your session expired — please sign in again.</div>
             }
-            <form method="post" action="/account/login">
+            <form method="post" action="@FormAction">
                 <input type="hidden" name="__RequestVerificationToken" value="@tokenValue" />
                 <label for="username">Display account</label>
                 <input type="text" id="username" name="username" class="form-control"
@@ -35,6 +35,23 @@
 @code {
     [SupplyParameterFromQuery(Name = "expired")]
     public bool Expired { get; set; }
+
+    // FIX: the login gate preserves where the visitor was headed; sign-in
+    // returns them there instead of always dumping them on "/".
+    [SupplyParameterFromQuery(Name = "returnUrl")]
+    public string? ReturnUrl { get; set; }
+
+    /// <summary>Same-origin-only local paths (no //protocol trickery).</summary>
+    private static string? SafeReturn(string? returnUrl)
+        => returnUrl is { Length: > 0 } && returnUrl.StartsWith('/') && !returnUrl.StartsWith("//", StringComparison.Ordinal)
+            && !returnUrl.StartsWith("/account", StringComparison.OrdinalIgnoreCase)
+            ? returnUrl
+            : null;
+
+    private string FormAction =>
+        SafeReturn(ReturnUrl) is { } ru
+            ? $"/account/login?returnUrl={Uri.EscapeDataString(ru)}"
+            : "/account/login";
 
     private string tokenValue = "";
 
