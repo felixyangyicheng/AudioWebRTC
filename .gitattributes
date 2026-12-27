@@ -1,0 +1,23 @@
+# D20: normalize line endings — the repo has been fighting LF/CRLF churn on
+# every checkout/commit; text files live as LF in the object database and the
+# working tree, so diffs and dotnet-format stay stable across machines.
+* text=auto eol=lf
+
+*.cs     text eol=lf
+*.razor  text eol=lf
+*.js     text eol=lf
+*.css    text eol=lf
+*.json   text eol=lf
+*.md     text eol=lf
+*.yml    text eol=lf
+*.sln    text eol=crlf
+*.csproj text eol=lf
+*.props  text eol=lf
+
+*.png    binary
+*.jpg    binary
+*.gif    binary
+*.ico    binary
+*.woff   binary
+*.woff2  binary
+*.db     binary
