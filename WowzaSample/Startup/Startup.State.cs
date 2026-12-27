@@ -16,6 +16,10 @@ internal static partial class AppConfiguration
         var maxUsers = builder.Configuration.GetValue("Limits:MaxUsers", 500);
         var maxOffers = builder.Configuration.GetValue("Limits:MaxPendingOffersPerCaller", 3);
         var maxRooms = builder.Configuration.GetValue("Limits:MaxRooms", 50); // B8
+        // C18: entity self-heal TTL; keep >= 60 s (3x the 20 s heartbeat, so a
+        // couple of missed beats never expire a live user).
+        var presenceTtl = TimeSpan.FromSeconds(Math.Clamp(
+            builder.Configuration.GetValue("Limits:PresenceTtlSeconds", 120), 60, 24 * 3600));
         var maxParticipants = builder.Configuration.GetValue("Limits:MaxCallParticipants", 6); // E25
 
         builder.Services.AddSingleton<ICallRegistry>(sp =>
@@ -26,7 +30,7 @@ internal static partial class AppConfiguration
                 // The shared IConnectionMultiplexer is registered by AddAppSignalR.
                 : new RedisCallRegistry(sp.GetRequiredService<IConnectionMultiplexer>(),
                     maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers, maxRooms: maxRooms,
-                    maxCallParticipants: maxParticipants);
+                    maxCallParticipants: maxParticipants, presenceTtl: presenceTtl);
 
             // T (Redis failover): retry transient backend faults with a short
             // backoff, then surface CallStateUnavailableException which the
