@@ -257,11 +257,19 @@
     // Session may notify from background threads (call timer, JS callbacks).
     private async Task OnSessionChangedAsync()
     {
-        // N7: persist the transcript whenever it grows.
-        if (Session.Chat.Count != _persistedChatCount)
+        // FIX (N7): Session.Chat is the CURRENT call's transcript and is wiped
+        // on hang-up — saving it whole used to clobber the localStorage archive
+        // (first new message replaced history; hang-up saved an empty list).
+        // Instead: merge newly arrived lines into the durable _chatHistory and
+        // persist only when it actually grows.
+        var count = Session.Chat.Count;
+        if (count > _lastChatSeen)
         {
+            _chatHistory.AddRange(Session.Chat.Skip(_lastChatSeen));
+            _chatHistory = [.. _chatHistory.TakeLast(200)];
             await PersistChatAsync();
         }
+        _lastChatSeen = count;
 
         await InvokeAsync(StateHasChanged);
     }
@@ -269,7 +277,7 @@
     // N7: chat is persisted to browser localStorage (the hub never sees chat
     // payloads), keyed by display name and restored on next join.
     private List<ChatLine> _chatHistory = [];
-    private int _persistedChatCount;
+    private int _lastChatSeen;
     private string? _myDisplayName;
 
     private async Task PersistChatAsync()
@@ -279,11 +287,10 @@
             return;
         }
 
-        var json = JsonSerializer.Serialize(Session.Chat.TakeLast(200));
+        var json = JsonSerializer.Serialize(_chatHistory);
         try
         {
             await JS.InvokeVoidAsync("chatStore.save", _myDisplayName, json);
-            _persistedChatCount = Session.Chat.Count;
         }
         catch (Microsoft.JSInterop.JSDisconnectedException) { }
         catch (OperationCanceledException) { }
