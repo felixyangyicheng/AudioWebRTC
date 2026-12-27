@@ -1,6 +1,9 @@
+@using System.Text.Json
+@using Microsoft.AspNetCore.Html
 @inherits LayoutComponentBase
 @inject IHttpContextAccessor HttpAccessor
 @inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
+@inject IConfiguration Config
 
 <div class="navbar navbar-inverse navbar-fixed-top">
     <div class="navbar-inner">
@@ -36,11 +39,65 @@
     </footer>
 </div>
 
+@* FIX: window.appConfig lives in the layout, NOT the <head> — MainLayout only
+   renders on authenticated pages (the login gate is upstream), so TURN secrets
+   and the ingest URL are no longer handed to anonymous visitors — and on the
+   layout-bearing /login page the credential fields stay empty until sign-in.
+   S1: TURN settings come from configuration (appsettings / user-secrets / env).
+   N11: when Turn:ApiKey is set, turnApi points at the ephemeral-credential REST
+   endpoint and the static block is superseded. Placeholder demo values are
+   dropped (an unresolvable turn: entry only slows ICE gathering). *@
+<script>
+    window.appConfig = {
+        turnServer: @((MarkupString)TurnJson),
+        // Set true to bundle ICE candidates inside the SDP (fewer hub
+        // round-trips, slightly slower setup). See webrtcInterop.js.
+        nonTrickle: false,
+        // Set false to force the JSON hub protocol. See signalingBridge.js.
+        useMessagePack: true,
+        // W1: Wowza WHIP ingest endpoint (empty hides "Publish to Wowza").
+        wowzaIngest: @((MarkupString)IngestJson),
+        // N11: when non-empty the bridge fetches ephemeral TURN creds from here
+        // instead of using the static turnServer block.
+        turnApi: @((MarkupString)TurnApiJson)
+    };
+</script>
+
 @* ToastContainer lives inside Home (client-rendered boundary, P16) so its
    scoped ToastService subscription runs in the browser, not statically here. *@
 
 @code {
     private string Account => HttpAccessor.HttpContext?.User.Identity?.Name ?? "";
+
+    // Static TURN creds + the REST endpoint are only exposed to signed-in
+    // visitors (the WASM lobby, where they are actually consumed).
+    private bool Authed => Account.Length > 0;
+
+    private string TurnJson => JsonSerializer.Serialize(new
+    {
+        urls = Authed ? RealTurnUrls ?? string.Empty : string.Empty,
+        username = Authed ? Config["Turn:Username"] ?? string.Empty : string.Empty,
+        credential = Authed ? Config["Turn:Credential"] ?? string.Empty : string.Empty,
+    });
+
+    /// <summary>appsettings ships placeholder TURN values — treat them as unset.</summary>
+    private string? RealTurnUrls
+    {
+        get
+        {
+            var urls = Config["Turn:Urls"];
+            return string.IsNullOrWhiteSpace(urls) || urls.Contains("your-turn-server", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : urls;
+        }
+    }
+
+    private string TurnApiJson =>
+        Authed && !string.IsNullOrWhiteSpace(Config["Turn:ApiKey"])
+            ? JsonSerializer.Serialize("/api/turn-credentials")
+            : "null";
+
+    private string IngestJson => JsonSerializer.Serialize(Config["Wowza:IngestUrl"] ?? string.Empty);
 
     // T5: logout is a state-changing POST, so it carries the antiforgery token.
     private string LogoutToken =>
