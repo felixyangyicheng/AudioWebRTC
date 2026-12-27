@@ -632,18 +632,17 @@ public sealed class CallSession : IAsyncDisposable
                 foreach (var partner in Partners)
                 {
                     var json = await _media.GetPeerStatsJsonAsync(partner.ConnectionId);
-                    if (json is null)
+                    if (ParseStats(json) is not { } stats)
                     {
                         continue;
                     }
 
-                    using var doc = JsonDocument.Parse(json);
-                    var root = doc.RootElement;
                     list.Add(new PeerQuality(
                         partner.ConnectionId,
-                        root.TryGetProperty("rttMs", out var r) && r.ValueKind == JsonValueKind.Number ? r.GetInt32() : null,
-                        root.TryGetProperty("lossPct", out var l) && l.ValueKind == JsonValueKind.Number ? l.GetDouble() : 0,
-                        root.TryGetProperty("kbps", out var k) && k.ValueKind == JsonValueKind.Number ? k.GetInt32() : 0));
+                        stats.RttMs,
+                        Math.Round(stats.LossPct, 1),
+                        stats.Kbps,
+                        stats.JitterMs));
                 }
 
                 Quality = list;
@@ -653,6 +652,26 @@ public sealed class CallSession : IAsyncDisposable
         catch (OperationCanceledException)
         {
             // polling stopped with the call
+        }
+    }
+
+    /// <summary>Typed bridge contract for the peerStats payload (JS↔C# wire shape).</summary>
+    private static readonly JsonSerializerOptions StatsOpts = new(JsonSerializerDefaults.Web);
+
+    private static PeerStatsWire? ParseStats(string? json)
+    {
+        if (json is null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<PeerStatsWire>(json, StatsOpts);
+        }
+        catch (JsonException)
+        {
+            return null; // malformed stats frame — skip this sample
         }
     }
 

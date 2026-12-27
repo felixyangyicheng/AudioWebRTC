@@ -535,9 +535,14 @@ export async function peerStats(partnerId) {
     const kbps = prev.b != null && dt > 0
         ? ((bytes - prev.b) * 8 / 1000) / dt
         : (prev.kbps || 0);
-    state.lastStats[partnerId] = { t: now, b: bytes, kbps };
 
-    const lossPct = received + lost > 0 ? (100 * lost) / (received + lost) : 0;
+    // FIX: loss must be measured OVER THE INTERVAL (kbps already was) — the
+    // cumulative counters made every long call show its lifetime average.
+    const dLost = prev.l != null ? Math.max(0, lost - prev.l) : 0;
+    const dRecv = prev.r != null ? Math.max(0, received - prev.r) : 0;
+    state.lastStats[partnerId] = { t: now, b: bytes, kbps, l: lost, r: received };
+
+    const lossPct = dRecv + dLost > 0 ? (100 * dLost) / (dRecv + dLost) : 0;
     return JSON.stringify({
         rttMs: rttSec == null ? null : Math.round(rttSec * 1000),
         lossPct: Math.round(lossPct * 10) / 10,
