@@ -44,10 +44,11 @@ function ensureSignalR() {
 let msgpackLoaded = null;
 
 function ensureMessagePack() {
-    // Load order matters: msgpack5 parser first, then the protocol bundle
-    // which extends signalR.MessagePackHubProtocol.
+    // Load order matters: signalr core first, then the protocol bundle which
+    // ATTACHES to the signalR global (v11: signalR.protocols.msgpack, and the
+    // @msgpack/msgpack parser is bundled IN — the separate msgpack5 UMD from
+    // the 3.1 era is gone).
     msgpackLoaded ??= ensureSignalR()
-        .then(() => loadScript("/lib/msgpack5.min.js"))
         .then(() => loadScript("/lib/signalr-protocol-msgpack.min.js"))
         .catch((e) => {
             console.warn("SignalR: MessagePack bundles failed to load, using JSON", e);
@@ -80,9 +81,10 @@ export async function start(hubUrl, ref, username, room) {
     var allowMsgpack = !(window.appConfig && window.appConfig.useMessagePack === false);
     if (allowMsgpack) {
         await ensureMessagePack();
-        if (typeof msgpack5 === "function" && signalR.MessagePackHubProtocol) {
+        var mp = window.signalR && signalR.protocols && signalR.protocols.msgpack;
+        if (mp && mp.MessagePackHubProtocol) {
             try {
-                builder.withHubProtocol(new signalR.MessagePackHubProtocol());
+                builder.withHubProtocol(new mp.MessagePackHubProtocol());
             } catch (e) {
                 console.warn("SignalR: MessagePack unavailable, using JSON protocol", e);
             }

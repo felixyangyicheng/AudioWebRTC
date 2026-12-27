@@ -175,8 +175,10 @@ public class CallFlowTests
             await alice.GetByRole(AriaRole.Button, new() { Name = "Send" }).ClickAsync();
             try
             {
+                // N7 (fixed): the line lands in the live transcript AND the
+                // persisted Chat History panel — expect 2 matches.
                 await bob.Locator(".chat-message .chat-body", new() { HasText = "hello bob" })
-                    .WaitForAsync(new() { Timeout = 20_000 });
+                    .First.WaitForAsync(new() { Timeout = 20_000 });
             }
             catch
             {
