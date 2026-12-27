@@ -418,6 +418,9 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
     /// <summary>C1 heartbeat: refresh presence + whole-call + outgoing-offer TTLs.</summary>
     public async ValueTask TouchAsync(string connectionId)
     {
+        // FIX: the call document lives at c:{connId} — GET the real key (the old
+        // script GETed the bare "c:" prefix, so member TTLs were never renewed
+        // and calls older than the presence TTL lost their relay state).
         await _db.ScriptEvaluateAsync(
             """
             if redis.call('EXISTS', KEYS[1]) == 1 then
@@ -427,14 +430,14 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
             if v then
                 local call = cjson.decode(v)
                 for _, u in ipairs(call.users) do
-                    redis.call('EXPIRE', KEYS[2] .. u.ConnectionId, ARGV[1])
-                    redis.call('EXPIRE', KEYS[3] .. u.ConnectionId, ARGV[1])
+                    redis.call('EXPIRE', ARGV[2] .. u.ConnectionId, ARGV[1])
+                    redis.call('EXPIRE', ARGV[3] .. u.ConnectionId, ARGV[1])
                 end
             end
             return 1
             """,
-            [UserKey(connectionId), (RedisKey)(_p + "c:"), (RedisKey)(_p + "u:")],
-            [(int)_presenceTtl.TotalSeconds]).ConfigureAwait(false);
+            [UserKey(connectionId), CallKey(connectionId)],
+            [(int)_presenceTtl.TotalSeconds, _p + "c:", _p + "u:"]).ConfigureAwait(false);
 
         await _db.ScriptEvaluateAsync(
             TouchOffersLua,
