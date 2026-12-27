@@ -366,12 +366,15 @@ export function playRingtone() {
 
         let playing = true;
         ringGain.gain.value = 0.15;
+        // E27: buzz along with the tone on mobile (cancel on stop).
+        try { if (navigator.vibrate) { navigator.vibrate([500, 200, 500, 200, 500]); } } catch (e) { /* no vibrator */ }
         state.ringtoneStop = () => {
             playing = false;
             state.ringtoneStop = null;
             if (ringGain) {
                 ringGain.gain.value = 0; // truly silence the persistent osc
             }
+            try { if (navigator.vibrate) { navigator.vibrate(0); } } catch (e) { /* ignore */ }
         };
 
         const beep = (freq, nextFreq) => {
