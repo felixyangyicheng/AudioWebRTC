@@ -36,7 +36,10 @@
             // Set false to force the JSON hub protocol. See signalingBridge.js.
             useMessagePack: true,
             // W1: Wowza WHIP ingest endpoint (empty hides "Publish to Wowza").
-            wowzaIngest: @((MarkupString)IngestJson)
+            wowzaIngest: @((MarkupString)IngestJson),
+            // N11: when non-empty the bridge fetches ephemeral TURN creds from here
+            // instead of using the static turnServer block.
+            turnApi: @((MarkupString)TurnApiJson)
         };
     </script>
     @* Perf P11: SignalR + MessagePack UMD bundles are loaded on demand by
@@ -57,4 +60,9 @@
     });
 
     private string IngestJson => JsonSerializer.Serialize(Config["Wowza:IngestUrl"] ?? string.Empty);
+
+    private string TurnApiJson =>
+        string.IsNullOrWhiteSpace(Config["Turn:ApiKey"])
+            ? "null"
+            : JsonSerializer.Serialize("/api/turn-credentials");
 }

@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.RateLimiting;
+using WowzaSample.Services;
 
 /// <summary>S2: cookie authentication for the hub and the interactive app (T5: + rate limit, antiforgery on logout, health check).</summary>
 internal static partial class AppConfiguration
@@ -78,6 +79,15 @@ internal static partial class AppConfiguration
                 return Results.Redirect("/login");
             }
 
+            // N11: when Auth:Password is configured (user-secrets!), sign-in also
+            // requires the shared secret; unset keeps the zero-friction demo flow.
+            var requiredPassword = http.RequestServices
+                .GetRequiredService<IConfiguration>()["Auth:Password"];
+            if (!AuthPolicy.PasswordOk(requiredPassword, http.Request.Form["password"].ToString()))
+            {
+                return Results.Redirect("/login");
+            }
+
             // ClaimsIdentity(claims, scheme) keeps the default ClaimTypes.Name
             // mapping so Identity.Name resolves; passing "name" as nameType
             // here previously produced an empty display name.
@@ -101,6 +111,31 @@ internal static partial class AppConfiguration
             await http.SignOutAsync(AuthScheme);
             return Results.Redirect("/login");
         }).AllowAnonymous();
+
+        // N11: TURN REST API — ephemeral HMAC credentials (RFC 9304 aezt).
+        app.MapGet("/api/turn-credentials", (HttpContext http) =>
+        {
+            var apiKey = http.RequestServices
+                .GetRequiredService<IConfiguration>()["Turn:ApiKey"];
+            if (!TurnCredentialService.Enabled(apiKey))
+            {
+                return Results.NotFound();
+            }
+
+            var ttl = TimeSpan.FromMinutes(Math.Clamp(
+                http.RequestServices.GetRequiredService<IConfiguration>()
+                    .GetValue("Turn:TtlMinutes", 30), 1, 720));
+            var who = http.User.Identity?.Name ?? "anon";
+            var (tu, cred, exp) = TurnCredentialService.Generate(apiKey!, who, ttl);
+
+            return Results.Json(new
+            {
+                urls = http.RequestServices.GetRequiredService<IConfiguration>()["Turn:Urls"],
+                username = tu,
+                credential = cred,
+                expires = exp,
+            });
+        }).RequireAuthorization();
 
         return app;
     }

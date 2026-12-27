@@ -76,16 +76,42 @@ function bindChatChannel(partnerId, channel) {
     channel.onclose = () => { delete state.channels[partnerId]; };
 }
 
-// Peer connection config — TURN from server-rendered appConfig, STUN defaults.
-// Resolved lazily: window.appConfig is set by App.razor before the circuit starts.
-function peerConfig() {
+// N11: peer ICE config. When appConfig.turnApi is set, ephemeral HMAC TURN
+// credentials (RFC 9304) are fetched on demand and cached until expiry;
+// otherwise the static TURN block from config is used (S1).
+let cachedTurn = null; // { urls, username, credential, expires }
+
+async function peerConfig() {
     const servers = [
         { urls: "stun:stun.l.google.com:19302" },
     ];
-    // S1: TURN is now config-driven; skip when the admin left it blank.
-    const turn = window.appConfig && window.appConfig.turnServer;
-    if (turn && turn.urls) {
-        servers.push(window.appConfig.turnServer);
+
+    const api = window.appConfig && window.appConfig.turnApi;
+    if (api) {
+        const now = Math.floor(Date.now() / 1000);
+        if (!cachedTurn || (cachedTurn.expires || 0) - 30 < now) {
+            try {
+                const res = await fetch(api, { credentials: "same-origin" });
+                if (res.ok) {
+                    cachedTurn = await res.json();
+                }
+            } catch (e) {
+                console.warn("WebRTC: TURN REST fetch failed", e);
+            }
+        }
+        const exp = cachedTurn ? cachedTurn.expires || 0 : 0;
+        if (cachedTurn && cachedTurn.urls && cachedTurn.username && exp - 30 >= now) {
+            servers.push({
+                urls: cachedTurn.urls,
+                username: cachedTurn.username,
+                credential: cachedTurn.credential,
+            });
+        }
+    } else {
+        const turn = window.appConfig && window.appConfig.turnServer;
+        if (turn && turn.urls) {
+            servers.push(turn);
+        }
     }
     return { iceServers: servers };
 }
@@ -320,7 +346,7 @@ export function stopRingtone() {
 /** Create a new RTCPeerConnection for a partner */
 // polite: T1 E2E perfect negotiation — the caller is impolite (its offer wins
 // on collision), the answering side is polite (rolls back its own offer).
-export function createPeerConnection(partnerId, polite) {
+export async function createPeerConnection(partnerId, polite) {
     if (state.connections[partnerId]) {
         // The role may be (re)asserted by the session after an early signal
         // created the pc with a default — latest explicit role wins.
@@ -332,7 +358,7 @@ export function createPeerConnection(partnerId, polite) {
         return;
     }
 
-    const pc = new RTCPeerConnection(peerConfig());
+    const pc = new RTCPeerConnection(await peerConfig());
     state.connections[partnerId] = pc;
     state.polite = state.polite || {};
     state.polite[partnerId] = !!polite;

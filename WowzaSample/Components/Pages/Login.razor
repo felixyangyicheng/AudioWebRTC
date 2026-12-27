@@ -1,6 +1,7 @@
 @page "/login"
 @inject IHttpContextAccessor HttpAccessor
 @inject Microsoft.AspNetCore.Antiforgery.IAntiforgery Antiforgery
+@inject IConfiguration Config
 
 @* S2: minimal cookie login. Static SSR form posting to the /login endpoint;
    antiforgery token is embedded as a hidden field. *@
@@ -19,6 +20,12 @@
                 <label for="username">Display account</label>
                 <input type="text" id="username" name="username" class="form-control"
                        maxlength="32" required autofocus placeholder="Your account name" />
+                @if (PasswordRequired)
+                {
+                    <label for="password" style="margin-top:10px;">Password</label>
+                    <input type="password" id="password" name="password" class="form-control"
+                           autocomplete="current-password" />
+                }
                 <button type="submit" class="btn btn-primary" style="margin-top:12px;">Sign in</button>
             </form>
         </div>
@@ -30,6 +37,9 @@
     public bool Expired { get; set; }
 
     private string tokenValue = "";
+
+    // N11: the shared-secret field appears only when Auth:Password is set.
+    private bool PasswordRequired => !string.IsNullOrEmpty(Config["Auth:Password"]);
 
     protected override void OnInitialized()
     {
