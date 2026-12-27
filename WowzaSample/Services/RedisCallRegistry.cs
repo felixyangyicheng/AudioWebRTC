@@ -26,7 +26,7 @@ namespace WowzaSample.Services;
 /// ofr:{callerId}         SET calleeIds                      — caller fan-out + cap
 /// </code>
 /// </summary>
-public sealed class RedisCallRegistry : ICallRegistry, IDisposable
+public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisposable
 {
     // Leave a call: prune member keys/index; return {peers, started, destroyed} (CDR).
     // KEYS: c:{me}, idx:calls ; ARGV: ttl, meId, callPrefix
@@ -517,6 +517,14 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
         if (_ownsMultiplexer)
         {
             _mux.Dispose();
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_ownsMultiplexer)
+        {
+            await _mux.DisposeAsync();
         }
     }
 

@@ -17,6 +17,30 @@ public class ResilientCallRegistryTests
         => new(inner.Object, NullLogger<ResilientCallRegistry>.Instance);
 
     [Fact]
+    public async Task Dispose_ForwardsToSyncInner()
+    {
+        var inner = new Mock<ICallRegistry>();
+        inner.As<IDisposable>();
+
+        await Wrap(inner).DisposeAsync();
+
+        inner.As<IDisposable>().Verify(i => i.Dispose(), Times.Once);
+    }
+
+    [Fact]
+    public async Task Dispose_PrefersAsyncInnerOverSync()
+    {
+        var inner = new Mock<ICallRegistry>();
+        inner.As<IAsyncDisposable>();
+        inner.As<IDisposable>();
+
+        await Wrap(inner).DisposeAsync();
+
+        inner.As<IAsyncDisposable>().Verify(i => i.DisposeAsync(), Times.Once);
+        inner.As<IDisposable>().Verify(i => i.Dispose(), Times.Never);
+    }
+
+    [Fact]
     public async Task TransientFaults_AreRetriedThenSucceed()
     {
         var inner = new Mock<ICallRegistry>();

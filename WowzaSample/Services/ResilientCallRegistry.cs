@@ -18,7 +18,10 @@ public sealed class CallStateUnavailableException : Exception
 /// hub can turn into a polite decline — instead of faulting every SignalR
 /// invocation with raw Redis/IO errors.
 /// </summary>
-public sealed class ResilientCallRegistry : ICallRegistry
+/// <remarks>FIX: DI disposes THIS decorator (it is the registered
+/// <see cref="ICallRegistry"/>), so it must forward disposal to the inner
+/// store — RedisCallRegistry's multiplexer shutdown used to never run.</remarks>
+public sealed class ResilientCallRegistry : ICallRegistry, IAsyncDisposable
 {
     private const int MaxAttempts = 3;
 
@@ -115,4 +118,16 @@ public sealed class ResilientCallRegistry : ICallRegistry
         => InvokeAsync(nameof(SnapshotCallsAsync), () => _inner.SnapshotCallsAsync());
     public ValueTask<List<CallOffer>> SnapshotOffersAsync()
         => InvokeAsync(nameof(SnapshotOffersAsync), () => _inner.SnapshotOffersAsync());
+
+    public async ValueTask DisposeAsync()
+    {
+        if (_inner is IAsyncDisposable asyncDisposable)
+        {
+            await asyncDisposable.DisposeAsync();
+        }
+        else
+        {
+            (_inner as IDisposable)?.Dispose();
+        }
+    }
 }
