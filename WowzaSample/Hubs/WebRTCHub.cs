@@ -387,8 +387,8 @@ namespace WowzaSample.Hubs
         private void SendUserListUpdate()
         {
             // Coalesced broadcast: the broadcaster snapshots the registry
-            // (recomputing InCall flags under the lock) and sends at most one
-            // updateUserList frame per burst.
+            // (recomputing InCall flags under the lock) and emits at most one
+            // per-room DELTA pass (userJoined/userLeft/userBusy) per burst.
             _broadcaster.NotifyChanged();
         }
 

@@ -18,11 +18,14 @@ public interface IUserListBroadcaster
 }
 
 /// <summary>
-/// Coalesces user-list broadcasts: several state changes landing within
-/// <see cref="CoalesceWindowMs"/> produce ONE updateUserList frame sent to all
-/// clients (O(N²) fan-out amortized over bursts, e.g. Join + Answer + HangUp).
-/// The snapshot is taken when the timer fires, so it always reflects the latest
-/// registry state and its InCall flags.
+/// Coalesces lobby traffic: several state changes landing within
+/// <see cref="CoalesceWindowMs"/> produce ONE pass of userJoined / userLeft /
+/// userBusy DELTAS, each routed only to the affected room's SignalR group
+/// (D1 + N9; O(changes) fan-out amortized over bursts, e.g. Join + Answer +
+/// HangUp). The snapshot is taken when the timer fires, so it always reflects
+/// the latest registry state and its InCall flags. updateUserList is NOT
+/// broadcast here — it is the per-joiner full sync sent by
+/// <see cref="Hubs.WebRTCHub.Join"/>.
 /// </summary>
 public sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
 {

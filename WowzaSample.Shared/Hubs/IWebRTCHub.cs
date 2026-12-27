@@ -9,7 +9,8 @@ namespace WowzaSample.Hubs;
 /// </summary>
 public interface IWebRTCHub
 {
-    /// <summary>Broadcast after every membership/call state change.</summary>
+    /// <summary>Authoritative FULL lobby snapshot — sent to the joiner alone,
+    /// right after Join. Routine changes travel as the deltas below (D1).</summary>
     Task updateUserList(List<User> users);
 
     // ── Delta broadcast (D1): only changes go over the wire; updateUserList
