@@ -206,11 +206,11 @@ public class WebRTCHubTests
     {
         var b = CreateHub(CallerId);
         b.AddUser("Alice", CallerId);
-        b.CdrMock.Setup(c => c.Recent(It.IsAny<int>())).Returns(
+        b.CdrMock.Setup(c => c.RecentAsync(It.IsAny<int>())).Returns(ValueTask.FromResult<List<CallSummary>>(
         [
             new CallSummary(["Alice", "Bob"], DateTime.UtcNow, 12, "hangup"),
             new CallSummary(["Zoe", "Yan"], DateTime.UtcNow, 5, "disconnect"),
-        ]);
+        ]));
         var hub = b.Build();
 
         var list = await hub.GetRecentCalls();

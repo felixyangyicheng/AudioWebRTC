@@ -12,7 +12,7 @@ namespace WowzaSample.Tests.Services;
 public class CdrServiceTests
 {
     [Fact]
-    public void SqliteWriter_RoundTripsRecentCalls()
+    public async Task SqliteWriter_RoundTripsRecentCalls()
     {
         var file = Path.Combine(Path.GetTempPath(), $"cdrtest-{Guid.NewGuid():N}.db");
         try
@@ -20,10 +20,10 @@ public class CdrServiceTests
             var writer = new CdrServiceFactoryProbe(file).Writer;
 
             var started = new DateTime(2026, 12, 26, 10, 0, 0, DateTimeKind.Utc);
-            writer.Write(new CallRecord(["Alice", "Bob"], started, started.AddSeconds(95), "hangup"));
-            writer.Write(new CallRecord(["Carol", "Dave", "Eve"], started.AddMinutes(1), started.AddMinutes(2), "disconnect"));
+            await writer.WriteAsync(new CallRecord(["Alice", "Bob"], started, started.AddSeconds(95), "hangup"));
+            await writer.WriteAsync(new CallRecord(["Carol", "Dave", "Eve"], started.AddMinutes(1), started.AddMinutes(2), "disconnect"));
 
-            var recent = writer.Recent();
+            var recent = await writer.RecentAsync();
             Assert.Equal(2, recent.Count);
             // newest first
             Assert.Equal(["Carol", "Dave", "Eve"], recent[0].ParticipantNames);
@@ -38,12 +38,12 @@ public class CdrServiceTests
     }
 
     [Fact]
-    public void DisabledWriter_IsNoOp()
+    public async Task DisabledWriter_IsNoOp()
     {
         var writer = CdrService.Create(null, null, NullLoggerFactory.Instance.CreateLogger("test"));
         var started = DateTime.UtcNow;
-        writer.Write(new CallRecord(["A"], started, started, "hangup"));
-        Assert.Empty(writer.Recent());
+        await writer.WriteAsync(new CallRecord(["A"], started, started, "hangup"));
+        Assert.Empty(await writer.RecentAsync());
     }
 
     // N1: PostgreSQL round-trip, enabled via CDR_POSTGRES_CONNECTION (CI provides it).
@@ -60,9 +60,9 @@ public class CdrServiceTests
         await using (var writer = new PostgresCdrWriter(conn, NullLoggerFactory.Instance.CreateLogger("pg"), table))
         {
             var started = new DateTime(2026, 12, 26, 11, 0, 0, DateTimeKind.Utc);
-            writer.Write(new CallRecord(["Alice", "Bob"], started, started.AddSeconds(42), "hangup"));
+            await writer.WriteAsync(new CallRecord(["Alice", "Bob"], started, started.AddSeconds(42), "hangup"));
 
-            var recent = writer.Recent();
+            var recent = await writer.RecentAsync();
             Assert.Single(recent);
             Assert.Equal(["Alice", "Bob"], recent[0].ParticipantNames);
             Assert.Equal(42, recent[0].DurationSeconds, 1);
@@ -98,7 +98,7 @@ public class HubCdrTests
 
         await hub.HangUp();
 
-        cdr.Verify(w => w.Write(It.Is<CallRecord>(r =>
+        cdr.Verify(w => w.WriteAsync(It.Is<CallRecord>(r =>
             r.EndReason == "hangup" &&
             r.Participants.Count == 2 &&
             (r.EndedUtc - r.StartedUtc).TotalSeconds >= 0 &&
@@ -116,7 +116,7 @@ public class HubCdrTests
 
         await hub.HangUp();
 
-        cdr.Verify(w => w.Write(It.IsAny<CallRecord>()), Times.Never);
+        cdr.Verify(w => w.WriteAsync(It.IsAny<CallRecord>()), Times.Never);
     }
 }
 

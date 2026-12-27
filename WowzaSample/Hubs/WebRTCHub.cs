@@ -356,7 +356,7 @@ namespace WowzaSample.Hubs
             if (outcome.CallDestroyed && outcome.StartedUtc is { } started)
             {
                 var participants = peers.Select(p => p.Username).Append(callingUser.Username).ToList();
-                _cdr.Write(new CallRecord(participants, started, DateTime.UtcNow, endReason));
+                await _cdr.WriteAsync(new CallRecord(participants, started, DateTime.UtcNow, endReason));
                 CallsEnded.Add(1);
                 _logger.LogInformation("CDR: {Count}-participant call ended ({Reason}, {Seconds:N0}s)",
                     participants.Count, endReason, (DateTime.UtcNow - started).TotalSeconds);
@@ -381,7 +381,8 @@ namespace WowzaSample.Hubs
 
             // Over-fetch so filtering still fills ten rows for one participant
             // in a busy lobby.
-            return _cdr.Recent(100)
+            var records = await _cdr.RecentAsync(100);
+            return records
                 .FindAll(r => r.ParticipantNames.Contains(me, StringComparer.OrdinalIgnoreCase))
                 .Take(10)
                 .ToList();

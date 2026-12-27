@@ -20,10 +20,10 @@ public sealed record CallRecord(
 /// <summary>CDR sink: receives one record per destroyed call.</summary>
 public interface ICdrWriter
 {
-    void Write(CallRecord record);
+    ValueTask WriteAsync(CallRecord record);
 
     /// <summary>Most recent completed calls (newest first) for the lobby panel.</summary>
-    List<CallSummary> Recent(int take = 10);
+    ValueTask<List<CallSummary>> RecentAsync(int take = 10);
 }
 
 /// <summary>
@@ -81,11 +81,9 @@ public sealed class NullCdrWriter : ICdrWriter
 {
     public static readonly NullCdrWriter Instance = new();
 
-    public void Write(CallRecord record)
-    {
-    }
+    public ValueTask WriteAsync(CallRecord record) => default;
 
-    public List<CallSummary> Recent(int take = 10) => [];
+    public ValueTask<List<CallSummary>> RecentAsync(int take = 10) => new([]);
 }
 
 internal sealed class SqliteCdrWriter : ICdrWriter, IDisposable
@@ -135,13 +133,16 @@ internal sealed class SqliteCdrWriter : ICdrWriter, IDisposable
         return conn;
     }
 
-    public void Write(CallRecord record)
+    // B11: the async surface stays synchronous INSIDE these two bodies — the
+    // writes are rare, single-statement and file-locked; there is nothing to
+    // await. Implementations that DO hit the network (Postgres) use it for real.
+    public ValueTask WriteAsync(CallRecord record)
     {
         lock (_gate)
         {
             if (!_initialized)
             {
-                return;
+                return default;
             }
 
             try
@@ -165,16 +166,18 @@ internal sealed class SqliteCdrWriter : ICdrWriter, IDisposable
                 _logger.LogWarning(ex, "CDR write failed ({Participants})", string.Join(",", record.Participants));
             }
         }
+
+        return default;
     }
 
     /// <summary>Most recent completed calls (for the lobby panel).</summary>
-    public List<CallSummary> Recent(int take = 10)
+    public ValueTask<List<CallSummary>> RecentAsync(int take = 10)
     {
         lock (_gate)
         {
             if (!_initialized)
             {
-                return [];
+                return new([]);
             }
 
             try
@@ -199,12 +202,12 @@ internal sealed class SqliteCdrWriter : ICdrWriter, IDisposable
                         reader.GetString(3)));
                 }
 
-                return list;
+                return new(list);
             }
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "CDR read failed");
-                return [];
+                return new([]);
             }
         }
     }
@@ -256,9 +259,11 @@ public sealed class PostgresCdrWriter : ICdrWriter, IAsyncDisposable
         await cmd.ExecuteNonQueryAsync();
     }
 
-    public void Write(CallRecord record) => WriteAsync(record).GetAwaiter().GetResult();
+    // B11: TRUE async now — the hub awaits these; the old sync-over-async
+    // (GetAwaiter().GetResult() / Task.Run) blocked a request thread per write.
+    public ValueTask WriteAsync(CallRecord record) => new(WriteCoreAsync(record));
 
-    private async Task WriteAsync(CallRecord record)
+    private async Task WriteCoreAsync(CallRecord record)
     {
         try
         {
@@ -279,13 +284,9 @@ public sealed class PostgresCdrWriter : ICdrWriter, IAsyncDisposable
         }
     }
 
-    public List<CallSummary> Recent(int take = 10)
-        => Task.Run(() => RecentAsync(take)).GetAwaiter().GetResult();
+    public ValueTask<List<CallSummary>> RecentAsync(int take = 10) => new(RecentCoreAsync(take));
 
-    // Write runs inside a hub invocation; blocking there is acceptable because
-    // teardown is rare, but the insert itself is a single parameterized round-trip.
-
-    private async Task<List<CallSummary>> RecentAsync(int take)
+    private async Task<List<CallSummary>> RecentCoreAsync(int take)
     {
         try
         {
