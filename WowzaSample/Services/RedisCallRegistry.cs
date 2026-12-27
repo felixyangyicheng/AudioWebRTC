@@ -79,6 +79,89 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
 
     // Add offer unless the caller is at the pending cap; live-count is
     // self-healing (live-check uses the real offer prefix from ARGV[6]).
+    // (declared after the presence/room scripts below — see the region.)
+    //
+    // C17: the formerly inline scripts, hoisted next to the rest so ALL Lua
+    // in this type lives in one greppable block.
+
+    // Add/refresh a presence record; enforces MaxUsers + the B8 room budget.
+    // KEYS: u:{conn}, idx:users, idx:rooms ; ARGV: connId, userJson, ttl,
+    // maxUsers, prefix, room, maxRooms
+    private const string TryAddUserLua = """
+        local existing = redis.call('GET', KEYS[1])
+        if existing then
+            redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+            redis.call('SADD', KEYS[2], ARGV[1])
+            return 1
+        end
+        local max = tonumber(ARGV[4])
+        if max > 0 then
+            local live = 0
+            for _, m in ipairs(redis.call('SMEMBERS', KEYS[2])) do
+                if redis.call('EXISTS', ARGV[5] .. 'u:' .. m) == 1 then
+                    live = live + 1
+                else
+                    redis.call('SREM', KEYS[2], m)
+                end
+            end
+        if live >= max then return 0 end
+        end
+        -- B8: a BRAND-NEW room needs budget; existing rooms always admit.
+        local maxr = tonumber(ARGV[7])
+        if maxr > 0 and redis.call('SISMEMBER', KEYS[3], ARGV[6]) == 0
+            and redis.call('SCARD', KEYS[3]) >= maxr then
+            return 0
+        end
+        redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
+        redis.call('SADD', KEYS[2], ARGV[1])
+        redis.call('SADD', KEYS[3], ARGV[6])
+        return 1
+        """;
+
+    // Drop presence; returns the departed user's room ("" = unknown).
+    // KEYS: u:{conn}, idx:users ; ARGV: connId
+    private const string RemoveUserLua = """
+        local uj = redis.call('GET', KEYS[1])
+        redis.call('DEL', KEYS[1])
+        redis.call('SREM', KEYS[2], ARGV[1])
+        if uj then
+            local ok, u = pcall(cjson.decode, uj)
+            if ok and u.Room then return u.Room end
+        end
+        return ''
+        """;
+
+    // B8: reclaim a room from idx:rooms once no live user remains in it.
+    // KEYS: idx:users, idx:rooms ; ARGV: room, userPrefix
+    private const string ReclaimRoomLua = """
+        for _, m in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+            local s = redis.call('GET', ARGV[2] .. 'u:' .. m)
+            if s then
+                local ok, u = pcall(cjson.decode, s)
+                if ok and u.Room == ARGV[1] then return 0 end
+            end
+        end
+        redis.call('SREM', KEYS[2], ARGV[1])
+        return 1
+        """;
+
+    // C1 heartbeat: refresh own presence + whole-call member TTLs.
+    // KEYS: u:{conn}, c:{conn} ; ARGV: ttl, callPrefix, userPrefix
+    private const string TouchPresenceLua = """
+        if redis.call('EXISTS', KEYS[1]) == 1 then
+            redis.call('EXPIRE', KEYS[1], ARGV[1])
+        end
+        local v = redis.call('GET', KEYS[2])
+        if v then
+            local call = cjson.decode(v)
+            for _, u in ipairs(call.users) do
+                redis.call('EXPIRE', ARGV[2] .. u.ConnectionId, ARGV[1])
+                redis.call('EXPIRE', ARGV[3] .. u.ConnectionId, ARGV[1])
+            end
+        end
+        return 1
+        """;
+
     // KEYS: o:pair, ofr:{caller}, idx:callers, idx:offers
     // ARGV: caller, callee, json, ttl, max, offerPrefix
     private const string TryAddOfferLua = """
@@ -278,36 +361,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         // prefix scheme opaque to Lua by passing fully-qualified keys and,
         // where a loop is required, the prefix as ARGV.
         var result = await _db.ScriptEvaluateAsync(
-            """
-            local existing = redis.call('GET', KEYS[1])
-            if existing then
-                redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
-                redis.call('SADD', KEYS[2], ARGV[1])
-                return 1
-            end
-            local max = tonumber(ARGV[4])
-            if max > 0 then
-                local live = 0
-                for _, m in ipairs(redis.call('SMEMBERS', KEYS[2])) do
-                    if redis.call('EXISTS', ARGV[5] .. 'u:' .. m) == 1 then
-                        live = live + 1
-                    else
-                        redis.call('SREM', KEYS[2], m)
-                    end
-                end
-                if live >= max then return 0 end
-            end
-            // B8: a BRAND-NEW room needs budget; existing rooms always admit.
-            local maxr = tonumber(ARGV[7])
-            if maxr > 0 and redis.call('SISMEMBER', KEYS[3], ARGV[6]) == 0
-                and redis.call('SCARD', KEYS[3]) >= maxr then
-                return 0
-            end
-            redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
-            redis.call('SADD', KEYS[2], ARGV[1])
-            redis.call('SADD', KEYS[3], ARGV[6])
-            return 1
-            """,
+            TryAddUserLua,
             [UserKey(user.ConnectionId), _idxUsers, _idxRooms],
             [user.ConnectionId, Serialize(user), (int)_presenceTtl.TotalSeconds, _maxUsers, _p,
                 user.Room, _maxRooms]).ConfigureAwait(false);
@@ -321,16 +375,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         // B8: also reports the departed room, then reclaims it from idx:rooms
         // when no live user remains in it.
         var departed = await _db.ScriptEvaluateAsync(
-            """
-            local uj = redis.call('GET', KEYS[1])
-            redis.call('DEL', KEYS[1])
-            redis.call('SREM', KEYS[2], ARGV[1])
-            if uj then
-                local ok, u = pcall(cjson.decode, uj)
-                if ok and u.Room then return u.Room end
-            end
-            return ''
-            """,
+            RemoveUserLua,
             [UserKey(connectionId), _idxUsers],
             [connectionId]).ConfigureAwait(false);
 
@@ -338,17 +383,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         if (!string.IsNullOrEmpty(room))
         {
             await _db.ScriptEvaluateAsync(
-                """
-                for _, m in ipairs(redis.call('SMEMBERS', KEYS[1])) do
-                    local s = redis.call('GET', ARGV[2] .. 'u:' .. m)
-                    if s then
-                        local ok, u = pcall(cjson.decode, s)
-                        if ok and u.Room == ARGV[1] then return 0 end
-                    end
-                end
-                redis.call('SREM', KEYS[2], ARGV[1])
-                return 1
-                """,
+                ReclaimRoomLua,
                 [_idxUsers, _idxRooms],
                 [room!, _p]).ConfigureAwait(false);
         }
@@ -512,20 +547,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         // script GETed the bare "c:" prefix, so member TTLs were never renewed
         // and calls older than the presence TTL lost their relay state).
         await _db.ScriptEvaluateAsync(
-            """
-            if redis.call('EXISTS', KEYS[1]) == 1 then
-                redis.call('EXPIRE', KEYS[1], ARGV[1])
-            end
-            local v = redis.call('GET', KEYS[2])
-            if v then
-                local call = cjson.decode(v)
-                for _, u in ipairs(call.users) do
-                    redis.call('EXPIRE', ARGV[2] .. u.ConnectionId, ARGV[1])
-                    redis.call('EXPIRE', ARGV[3] .. u.ConnectionId, ARGV[1])
-                end
-            end
-            return 1
-            """,
+            TouchPresenceLua,
             [UserKey(connectionId), CallKey(connectionId)],
             [(int)_presenceTtl.TotalSeconds, _p + "c:", _p + "u:"]).ConfigureAwait(false);
 
