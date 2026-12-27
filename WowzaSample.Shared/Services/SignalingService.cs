@@ -61,8 +61,10 @@ public class SignalingService : ISignaling
         var connectionId = await module.InvokeSafeAsync<string>(
             "start", hubUrl, _dotNetRef, username, room);
 
-        MyConnectionId = connectionId
-            ?? throw new InvalidOperationException("JS runtime disconnected while starting signaling.");
+        if (connectionId is null)
+        {
+            throw new InvalidOperationException("JS runtime disconnected while starting signaling.");
+        }
 
         if (connectionId.Length == 0)
         {
@@ -75,6 +77,7 @@ public class SignalingService : ISignaling
                 "The signaling server declined the join (lobby full or unavailable).");
         }
 
+        MyConnectionId = connectionId;
         _started = true;
     }
 
