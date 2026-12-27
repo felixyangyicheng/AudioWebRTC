@@ -59,7 +59,10 @@
         wowzaIngest: @((MarkupString)IngestJson),
         // N11: when non-empty the bridge fetches ephemeral TURN creds from here
         // instead of using the static turnServer block.
-        turnApi: @((MarkupString)TurnApiJson)
+        turnApi: @((MarkupString)TurnApiJson),
+        // C16: true when hub state is Redis-backed — only then do entity TTLs
+        // exist and the 20 s Touch heartbeat means anything.
+        distributed: @((MarkupString)JsonSerializer.Serialize(Distributed))
     };
 </script>
 
@@ -72,6 +75,8 @@
     // Static TURN creds + the REST endpoint are only exposed to signed-in
     // visitors (the WASM lobby, where they are actually consumed).
     private bool Authed => Account.Length > 0;
+
+    private bool Distributed => !string.IsNullOrWhiteSpace(Config["SignalR:Redis"]);
 
     private string TurnJson => JsonSerializer.Serialize(new
     {

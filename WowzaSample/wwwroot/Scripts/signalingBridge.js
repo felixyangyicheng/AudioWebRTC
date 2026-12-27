@@ -129,11 +129,15 @@ export async function start(hubUrl, ref, username, room) {
     const connectionId = await connection.invoke("Join", username, restartParams.room);
 
     // C1: heartbeat so Redis presence/call TTLs survive an idle lobby session.
+    // C16: with the in-process registry nothing carries a TTL, so skip the
+    // pointless RPC entirely (the hub-side Touch stays for Redis deployments).
     clearInterval(touchTimer);
-    touchTimer = setInterval(() => {
-        try { connection.invoke("Touch").catch(() => { /* reconnect path handles loss */ }); }
-        catch (e) { /* connection already gone */ }
-    }, 20000);
+    if (window.appConfig && window.appConfig.distributed) {
+        touchTimer = setInterval(() => {
+            try { connection.invoke("Touch").catch(() => { /* reconnect path handles loss */ }); }
+            catch (e) { /* connection already gone */ }
+        }, 20000);
+    }
 
     return connectionId;
 }
