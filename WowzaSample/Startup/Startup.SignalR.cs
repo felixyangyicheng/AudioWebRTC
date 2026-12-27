@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.SignalR;
+using StackExchange.Redis;
+
 /// <summary>SignalR server: hub infrastructure + optional Redis backplane.</summary>
 internal static partial class AppConfiguration
 {
@@ -29,7 +32,17 @@ internal static partial class AppConfiguration
         var redisBackplane = builder.Configuration["SignalR:Redis"];
         if (!string.IsNullOrWhiteSpace(redisBackplane))
         {
-            signalr.AddStackExchangeRedis(redisBackplane);
+            // ONE multiplexer for BOTH the backplane and the distributed
+            // registry (they used to open two connections to the same Redis).
+            // abortConnect=false => Connect never throws at startup even if
+            // Redis is down; runtime faults degrade via ResilientCallRegistry (T).
+            var cs = redisBackplane.Contains("abortConnect", StringComparison.OrdinalIgnoreCase)
+                ? redisBackplane
+                : redisBackplane.TrimEnd(',') + ",abortConnect=false";
+            var mux = ConnectionMultiplexer.Connect(cs);
+            builder.Services.AddSingleton<IConnectionMultiplexer>(mux);
+            signalr.AddStackExchangeRedis(o =>
+                o.ConnectionFactory = _ => Task.FromResult<IConnectionMultiplexer>(mux));
         }
 
         return builder;

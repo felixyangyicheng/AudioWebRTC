@@ -1,3 +1,4 @@
+using StackExchange.Redis;
 using WowzaSample.Services;
 
 /// <summary>Application state and call-orchestration services (per-circuit / per-process).</summary>
@@ -18,7 +19,9 @@ internal static partial class AppConfiguration
         {
             ICallRegistry raw = string.IsNullOrWhiteSpace(redisConnection)
                 ? new CallRegistry(maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers)
-                : new RedisCallRegistry(redisConnection, maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers);
+                // The shared IConnectionMultiplexer is registered by AddAppSignalR.
+                : new RedisCallRegistry(sp.GetRequiredService<IConnectionMultiplexer>(),
+                    maxUsers: maxUsers, maxPendingOffersPerCaller: maxOffers);
 
             // T (Redis failover): retry transient backend faults with a short
             // backoff, then surface CallStateUnavailableException which the

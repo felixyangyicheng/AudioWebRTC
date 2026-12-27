@@ -180,7 +180,8 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
         PropertyNameCaseInsensitive = true,
     };
 
-    private readonly ConnectionMultiplexer _mux;
+    private readonly IConnectionMultiplexer _mux;
+    private readonly bool _ownsMultiplexer;
     private readonly IDatabase _db;
     private readonly string _p;            // key prefix
     private readonly RedisKey _idxUsers, _idxCalls, _idxCallers, _idxOffers;
@@ -188,22 +189,55 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
     private readonly int _maxOffersPerCaller;
     private readonly TimeSpan _presenceTtl;
 
+    /// <summary>Normalized connection string: tolerate Redis being down at
+    /// startup — connect lazily and let the ResilientCallRegistry decorator
+    /// handle runtime failures gracefully (T).</summary>
+    private static ConnectionMultiplexer ConnectLazily(string connectionString)
+    {
+        var cs = connectionString.Contains("abortConnect", StringComparison.OrdinalIgnoreCase)
+            ? connectionString
+            : connectionString.TrimEnd(',') + ",abortConnect=false";
+        return ConnectionMultiplexer.Connect(cs);
+    }
+
+    /// <summary>Standalone / test use: owns (and disposes) its connection.</summary>
     public RedisCallRegistry(
         string connectionString,
+        string keyPrefix = "{webrtc}",
+        int maxUsers = 0,
+        int maxPendingOffersPerCaller = 0,
+        TimeSpan? presenceTtl = null)
+        : this(ConnectLazily(connectionString), ownsMultiplexer: true,
+            keyPrefix, maxUsers, maxPendingOffersPerCaller, presenceTtl)
+    {
+    }
+
+    /// <summary>Shared-multiplexer use (DI): the connection is disposed by its
+    /// owner, NOT by this registry.</summary>
+    public RedisCallRegistry(
+        IConnectionMultiplexer multiplexer,
         // N3: the hash tag keeps every related key on ONE cluster slot, so the
         // multi-key Lua scripts remain CROSSSLOT-safe on Redis Cluster.
         string keyPrefix = "{webrtc}",
         int maxUsers = 0,
         int maxPendingOffersPerCaller = 0,
         TimeSpan? presenceTtl = null)
+        : this(multiplexer, ownsMultiplexer: false, keyPrefix, maxUsers,
+            maxPendingOffersPerCaller, presenceTtl)
     {
-        // T: tolerate Redis being down at startup — connect lazily and let the
-        // ResilientCallRegistry decorator handle runtime failures gracefully.
-        var cs = connectionString.Contains("abortConnect", StringComparison.OrdinalIgnoreCase)
-            ? connectionString
-            : connectionString.TrimEnd(',') + ",abortConnect=false";
-        _mux = ConnectionMultiplexer.Connect(cs);
-        _db = _mux.GetDatabase();
+    }
+
+    private RedisCallRegistry(
+        IConnectionMultiplexer multiplexer,
+        bool ownsMultiplexer,
+        string keyPrefix,
+        int maxUsers,
+        int maxPendingOffersPerCaller,
+        TimeSpan? presenceTtl)
+    {
+        _mux = multiplexer;
+        _ownsMultiplexer = ownsMultiplexer;
+        _db = multiplexer.GetDatabase();
         _p = keyPrefix;
         _idxUsers = keyPrefix + "idx:users";
         _idxCalls = keyPrefix + "idx:calls";
@@ -478,7 +512,13 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable
         return offers;
     }
 
-    public void Dispose() => _mux.Dispose();
+    public void Dispose()
+    {
+        if (_ownsMultiplexer)
+        {
+            _mux.Dispose();
+        }
+    }
 
     // ── Internals ──
 
