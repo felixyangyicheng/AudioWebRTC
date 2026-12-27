@@ -15,8 +15,6 @@ const state = {
     // (a real trickle race) are queued here and flushed on creation, instead
     // of being silently dropped.
     pendingCandidates: {},
-    // T1 E2E: offer-collision bookkeeping (who initiated the current SDP round).
-    initiating: {},
     // C1: per-partner "chat" DataChannels (P2P text, never touches the hub).
     channels: {},
     // N6: getStats baselines for per-leg quality (RTT/loss/kbps).
@@ -48,14 +46,17 @@ function tryAttachPending(partnerId) {
         trackObserver.disconnect();
         trackObserver = null;
     }
-    console.log("WebRTC: attached deferred " + entry.kind + " stream for " + partnerId);
     return true;
 }
 
 function watchForLanes() {
     if (trackObserver || typeof MutationObserver === "undefined") return;
     trackObserver = new MutationObserver(() => {
-        Object.keys(state.pendingTracks).forEach(tryAttachPending);
+        Object.keys(state.pendingTracks).forEach((id) => {
+            if (tryAttachPending(id)) {
+                console.log("WebRTC: attached deferred stream for " + id);
+            }
+        });
     });
     trackObserver.observe(document.body, { childList: true, subtree: true });
 }
@@ -184,7 +185,6 @@ function makeRemarkable(pc, partnerId, polite) {
         // which removes glare AND m-line reordering races entirely.
         if (polite) return;
         try {
-            state.initiating[partnerId] = polite;
             await setLocalAndRelay(pc, partnerId);
         } catch (e) {
             console.warn("WebRTC: negotiation failed for " + partnerId, e);
@@ -502,12 +502,6 @@ export function sendChat(partnerId, text) {
     return false;
 }
 
-/** True while the chat channel to a partner is open. */
-export function chatReady(partnerId) {
-    const ch = state.channels[partnerId];
-    return !!ch && ch.readyState === "open";
-}
-
 /** N6: compute per-leg call quality (RTT, packet loss %, receive kbps). */
 export async function peerStats(partnerId) {
     const pc = state.connections[partnerId];
@@ -620,26 +614,6 @@ export function whipStop() {
 
 export function whipActive() {
     return !!whip;
-}
-
-/** Create an SDP offer */
-export async function createOffer(partnerId) {
-    const pc = requireConnection(partnerId);
-    const offer = await pc.createOffer();
-    await pc.setLocalDescription(offer);
-    await waitForIceGathering(pc, partnerId); // P12: bundle candidates in the SDP
-    console.log("WebRTC: Offer created");
-    return JSON.stringify(pc.localDescription);
-}
-
-/** Create an SDP answer */
-export async function createAnswer(partnerId) {
-    const pc = requireConnection(partnerId);
-    const answer = await pc.createAnswer();
-    await pc.setLocalDescription(answer);
-    await waitForIceGathering(pc, partnerId); // P12: bundle candidates in the SDP
-    console.log("WebRTC: Answer created");
-    return JSON.stringify(pc.localDescription);
 }
 
 /** Set remote SDP description */
