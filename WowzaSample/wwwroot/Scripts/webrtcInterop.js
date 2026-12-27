@@ -291,22 +291,30 @@ export function isMuted() {
 // circuit. Every incoming call previously constructed a new context (several
 // ms of setup, an OS audio-device handoff and a context leak risk in some
 // browsers). An idle suspended context costs nothing, so we never close it;
-// stopRingtone only silences the oscillator.
+// stopRingtone MUTES the oscillator via the gain node — FIX: the P10 refactor
+// only reset the frequency, so the kept-alive oscillator droned a steady
+// 440 Hz at 0.15 gain forever after the very first ring. A second ring while
+// one was pending also orphaned the old beep loop (its stop closure was
+// overwritten and the old chain flipped the frequency behind the new one).
 let osc = null;
+let ringGain = null;
 
 export function playRingtone() {
     try {
         const Ctor = window.AudioContext || window.webkitAudioContext;
         if (!Ctor) return;
 
+        // One live beep loop at a time: silence + detach any previous first.
+        stopRingtone();
+
         if (!state.audioCtx) {
             state.audioCtx = new Ctor();
             osc = state.audioCtx.createOscillator();
-            const gain = state.audioCtx.createGain();
-            gain.gain.value = 0.15;
+            ringGain = state.audioCtx.createGain();
+            ringGain.gain.value = 0;
             osc.type = "sine";
-            osc.connect(gain);
-            gain.connect(state.audioCtx.destination);
+            osc.connect(ringGain);
+            ringGain.connect(state.audioCtx.destination);
             osc.start();
         }
 
@@ -317,9 +325,13 @@ export function playRingtone() {
         }
 
         let playing = true;
+        ringGain.gain.value = 0.15;
         state.ringtoneStop = () => {
             playing = false;
-            osc.frequency.value = 440;
+            state.ringtoneStop = null;
+            if (ringGain) {
+                ringGain.gain.value = 0; // truly silence the persistent osc
+            }
         };
 
         const beep = (freq, nextFreq) => {
@@ -337,7 +349,6 @@ export function playRingtone() {
 export function stopRingtone() {
     if (state.ringtoneStop) {
         state.ringtoneStop();
-        state.ringtoneStop = null;
     }
 }
 
