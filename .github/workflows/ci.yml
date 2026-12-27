@@ -9,6 +9,20 @@ jobs:
   build-test:
     runs-on: ubuntu-latest
 
+    # N12: two legs — the default in-process registry, and one where the REAL
+    # app (E2E + smoke) runs on the distributed RedisCallRegistry. Unit Redis
+    # contract coverage already existed via WEBRTC_REDIS_CONNECTION; this leg
+    # is what exercises distributed state end-to-end in a real browser.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - backend: in-proc
+          - backend: redis
+            signalr-redis: "localhost:6379,abortConnect=false"
+
+    name: build-test (${{ matrix.backend }})
+
     services:
       redis:
         image: redis:7
@@ -64,13 +78,14 @@ jobs:
       - name: E2E call flow
         env:
           E2E_ENABLED: "1"
+          SignalR__Redis: ${{ matrix['signalr-redis'] }}
         run: dotnet test WowzaSample.Tests.E2E -c Release --no-build --nologo --retry 2
 
       - name: Upload E2E traces (N4)
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: playwright-traces
+          name: playwright-traces-${{ matrix.backend }}
           path: WowzaSample.Tests.E2E/bin/Release/net11.0/traces/
           if-no-files-found: ignore
 
@@ -78,6 +93,8 @@ jobs:
         run: dotnet publish WowzaSample -c Release --no-build --nologo -o artifact
 
       - name: App boot smoke
+        env:
+          SignalR__Redis: ${{ matrix['signalr-redis'] }}
         run: |
           ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS=http://localhost:5199 \
             nohup ./artifact/WowzaSample > app.log 2>&1 &
