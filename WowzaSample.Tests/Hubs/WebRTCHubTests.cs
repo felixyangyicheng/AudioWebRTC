@@ -202,6 +202,24 @@ public class WebRTCHubTests
     }
 
     [Fact]
+    public async Task GetRecentCalls_ScopedToTheCaller()
+    {
+        var b = CreateHub(CallerId);
+        b.AddUser("Alice", CallerId);
+        b.CdrMock.Setup(c => c.Recent(It.IsAny<int>())).Returns(
+        [
+            new CallSummary(["Alice", "Bob"], DateTime.UtcNow, 12, "hangup"),
+            new CallSummary(["Zoe", "Yan"], DateTime.UtcNow, 5, "disconnect"),
+        ]);
+        var hub = b.Build();
+
+        var list = await hub.GetRecentCalls();
+
+        var row = Assert.Single(list); // B10: strangers' calls are not shown
+        Assert.Contains("Alice", row.ParticipantNames);
+    }
+
+    [Fact]
     public async Task Join_AppendsToExistingUsers()
     {
         var b = CreateHub(TargetId);

@@ -368,8 +368,24 @@ namespace WowzaSample.Hubs
             SendUserListUpdate();
         }
 
-        /// <summary>CDR: most recent completed calls for the lobby panel.</summary>
-        public Task<List<CallSummary>> GetRecentCalls() => Task.FromResult(_cdr.Recent(10));
+        /// <summary>CDR: recent completed calls for the lobby panel — B10:
+        /// scoped to the CALLER (the panel showed every stranger's conversations
+        /// and their durations to everyone in the room).</summary>
+        public async Task<List<CallSummary>> GetRecentCalls()
+        {
+            var me = (await _registry.FindUserAsync(Context.ConnectionId))?.Username;
+            if (me is null)
+            {
+                return [];
+            }
+
+            // Over-fetch so filtering still fills ten rows for one participant
+            // in a busy lobby.
+            return _cdr.Recent(100)
+                .FindAll(r => r.ParticipantNames.Contains(me, StringComparer.OrdinalIgnoreCase))
+                .Take(10)
+                .ToList();
+        }
 
         // WebRTC Signal Handler
         public async Task SendSignal(string signal, string targetConnectionId)
