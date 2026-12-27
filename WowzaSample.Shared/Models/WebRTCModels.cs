@@ -12,6 +12,18 @@ public class User
 
     /// <summary>N9: lobby room; users only see and dial members of their own room.</summary>
     public string Room { get; set; } = "Main";
+
+    /// <summary>C14: registry User instances are SHARED MUTABLE state (the
+    /// snapshot recomputes InCall under the lock, but SignalR serializes the
+    /// payload AFTER the lock is gone). Every client-bound send must hand over
+    /// this immutable-by-convention copy, never the live instance.</summary>
+    public User ToWire() => new()
+    {
+        Username = Username,
+        ConnectionId = ConnectionId,
+        InCall = InCall,
+        Room = Room,
+    };
 }
 
 /// <summary>An active call between (two or more) users.</summary>

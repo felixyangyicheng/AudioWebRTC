@@ -78,7 +78,9 @@ public sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
             {
                 // Idempotent on the client (upsert): fresh joiners may also
                 // receive their own delta right after their full sync.
-                await _hubContext.Clients.Group(user.Room).userJoined(user);
+                // C14: ToWire() — the snapshot entries are LIVE registry
+                // instances; SignalR serializes after our lock is gone.
+                await _hubContext.Clients.Group(user.Room).userJoined(user.ToWire());
             }
 
             foreach (var (connectionId, room) in left)

@@ -129,7 +129,7 @@ namespace WowzaSample.Hubs
 
                 // D1: the lobby moves via deltas; give THIS client one authoritative
                 // full list of ITS ROOM (it missed every prior delta).
-                await Clients.Caller.updateUserList(await _registry.GetUserListSnapshotAsync(room));
+                await Clients.Caller.updateUserList((await _registry.GetUserListSnapshotAsync(room) ?? []).ConvertAll(u => u.ToWire()));
                 SendUserListUpdate();
 
                 return Context.ConnectionId;
@@ -210,38 +210,38 @@ namespace WowzaSample.Hubs
                         MeshJoins.Add(1);
                         foreach (var member in others)
                         {
-                            await Clients.Client(member.ConnectionId).callJoined(callingUser);
+                            await Clients.Client(member.ConnectionId).callJoined(callingUser.ToWire());
                         }
 
-                        await Clients.Caller.callStarted(others);
+                        await Clients.Caller.callStarted(others.ConvertAll(u => u.ToWire()));
                         _logger.LogDebug("JoinCall: {Joiner} -> call of {Member}", callingUser.ConnectionId, targetUser.ConnectionId);
                         SendUserListUpdate();
                         return;
                     }
                 }
 
-                await Clients.Caller.callDeclined(targetUser, string.Format("{0} is already in a call.", targetUser.Username));
+                await Clients.Caller.callDeclined(targetUser.ToWire(), string.Format("{0} is already in a call.", targetUser.Username));
                 return;
             }
 
             // N9: cross-room dialing is invisible — treat the target as gone.
             if (callingUser is not null && callingUser.Room != targetUser.Room)
             {
-                await Clients.Caller.callDeclined(targetUser, "The user you called is in a different room.");
+                await Clients.Caller.callDeclined(targetUser.ToWire(), "The user you called is in a different room.");
                 return;
             }
 
             // They are here, so tell them someone wants to talk
             if (callingUser != null)
             {
-                await Clients.Client(targetConnectionId).incomingCall(callingUser);
+                await Clients.Client(targetConnectionId).incomingCall(callingUser.ToWire());
 
                 // Create an offer
                 if (!await _registry.TryAddOfferAsync(callingUser, targetUser))
                 {
                     // S3: caller has too many unanswered calls outstanding.
                     _logger.LogInformation("CallUser rejected (pending cap): {ConnectionId} -> {Target}", Context.ConnectionId, targetConnectionId);
-                    await Clients.Caller.callDeclined(targetUser, "You have too many pending calls — hang up first.");
+                    await Clients.Caller.callDeclined(targetUser.ToWire(), "You have too many pending calls — hang up first.");
                 }
             }
         }
@@ -288,7 +288,7 @@ namespace WowzaSample.Hubs
                 // reload — and (b) in Redis mode the caller's Touch heartbeat
                 // renewed that stale offer's TTL forever.
                 await _registry.RemoveOfferAsync(targetUser.ConnectionId, callingUser.ConnectionId);
-                await Clients.Client(targetConnectionId).callDeclined(callingUser, string.Format("{0} did not accept your call.", callingUser.Username));
+                await Clients.Client(targetConnectionId).callDeclined(callingUser.ToWire(), string.Format("{0} did not accept your call.", callingUser.Username));
                 return;
             }
 
@@ -296,7 +296,7 @@ namespace WowzaSample.Hubs
             var offerCount = await _registry.RemoveOfferAsync(targetUser.ConnectionId, callingUser.ConnectionId);
             if (offerCount < 1)
             {
-                await Clients.Caller.callEnded(targetUser, string.Format("{0} has already hung up.", targetUser.Username));
+                await Clients.Caller.callEnded(targetUser.ToWire(), string.Format("{0} has already hung up.", targetUser.Username));
                 return;
             }
 
@@ -304,7 +304,7 @@ namespace WowzaSample.Hubs
             // (the original caller having accepted someone else's call is the common case).
             if (!await _registry.TryStartCallAsync(callingUser, targetUser))
             {
-                await Clients.Caller.callDeclined(targetUser, string.Format("{0} chose to accept someone elses call instead of yours :(", targetUser.Username));
+                await Clients.Caller.callDeclined(targetUser.ToWire(), string.Format("{0} chose to accept someone elses call instead of yours :(", targetUser.Username));
                 return;
             }
 
@@ -314,7 +314,7 @@ namespace WowzaSample.Hubs
             await _registry.RemoveOffersByCallerAsync(targetUser.ConnectionId);
 
             // Tell the original caller that the call was accepted
-            await Clients.Client(targetConnectionId).callAccepted(callingUser);
+            await Clients.Client(targetConnectionId).callAccepted(callingUser.ToWire());
 
             // Update the user list, since these two are now in a call
             SendUserListUpdate();
@@ -349,7 +349,7 @@ namespace WowzaSample.Hubs
             // Send a hang up message to each user still in the call
             foreach (var user in peers)
             {
-                await Clients.Client(user.ConnectionId).callEnded(callingUser, string.Format("{0} has hung up.", callingUser.Username));
+                await Clients.Client(user.ConnectionId).callEnded(callingUser.ToWire(), string.Format("{0} has hung up.", callingUser.Username));
             }
 
             // CDR: record the call exactly once — by whoever destroys it.
@@ -403,7 +403,7 @@ namespace WowzaSample.Hubs
             if (await _registry.AreInSameCallAsync(callingUser.ConnectionId, targetUser.ConnectionId))
             {
                 // These folks are in a call together, let's let em talk WebRTC
-                await Clients.Client(targetConnectionId).receiveSignal(callingUser, signal);
+                await Clients.Client(targetConnectionId).receiveSignal(callingUser.ToWire(), signal);
             }
         }
 
