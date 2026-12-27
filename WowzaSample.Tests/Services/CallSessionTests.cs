@@ -215,6 +215,28 @@ public class CallSessionTests
     }
 
     [Fact]
+    public async Task SecondIncomingWhileRinging_AutoDeclinesTheFirst()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+
+            var carl = new User { Username = "Carl", ConnectionId = "conn-carl" };
+            await signaling.RaiseIncoming(Peer()); // Bob rings
+            await signaling.RaiseIncoming(carl);   // Carl rings while Bob is pending
+
+            // Bob gets politely auto-declined instead of ringing an orphaned offer.
+            Assert.Contains($"AnswerCall:False:{PeerId}", signaling.Calls);
+
+            await session.AcceptIncomingAsync();
+            Assert.Equal(CallPhase.InCall, session.Phase);
+            Assert.Contains(carl.ConnectionId, session.Partners.Select(p => p.ConnectionId));
+            Assert.Contains($"peer:{carl.ConnectionId}:True", media.Calls); // polite vs Carl
+        }
+    }
+
+    [Fact]
     public async Task OnCallAccepted_AsCaller_EntersCallAndCreatesImpolitePeer()
     {
         var (session, media, signaling, _) = CreateSession();

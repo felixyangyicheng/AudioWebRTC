@@ -429,6 +429,16 @@ public sealed class CallSession : IAsyncDisposable
 
     private async Task OnIncomingCallAsync(User caller)
     {
+        // FIX: the dialog holds ONE pending caller — a second incoming used to
+        // silently overwrite the first, orphaning its offer until the caller's
+        // ring timeout. Auto-decline the stale one before adopting the new.
+        var previous = _incomingCaller;
+        if (previous is not null && previous.ConnectionId != caller.ConnectionId)
+        {
+            // DeclineIncomingAsync consumes _incomingCaller (== previous) itself.
+            await DeclineIncomingAsync();
+        }
+
         _incomingCaller = caller;
         IncomingCallReceived?.Invoke(caller);
 
