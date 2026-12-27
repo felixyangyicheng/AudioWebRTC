@@ -106,10 +106,14 @@ public class CallFlowTests
         return page;
     }
 
-    private async Task JoinLobbyAsync(IPage page, string displayName)
+    private async Task JoinLobbyAsync(IPage page, string displayName, string? room = null)
     {
         await page.Locator("#name-prompt-title").WaitForAsync();
         await page.Locator("input[placeholder='Your name']").FillAsync(displayName);
+        if (room is not null)
+        {
+            await page.Locator("#room-input").FillAsync(room);
+        }
         await page.GetByRole(AriaRole.Button, new() { Name = "Join" }).ClickAsync();
 
         // Connected banner appears once the hub broadcast lands.
@@ -286,6 +290,112 @@ public class CallFlowTests
             await bob.GetByRole(AriaRole.Button, new() { Name = "Hang Up" }).ClickAsync();
             await carol.Locator(".call-timer").WaitForAsync(new() { Timeout = 20_000 });
             Assert.Contains("Bob has hung up", await carol.TextContentAsync(".toast-container") ?? "");
+
+            Assert.Empty(errors);
+        }
+        finally
+        {
+            if (errors.Count > 0)
+            {
+                _output.WriteLine("PAGE ERRORS: " + string.Join(" | ", errors));
+            }
+            await ExportTracesAsync(); // N4
+            await browser.CloseAsync();
+            playwright.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Rooms_IsolatePresence()
+    {
+        if (!WebAppFixture.Enabled)
+        {
+            _output.WriteLine($"{WebAppFixture.EnvFlag}=1 not set; E2E skipped.");
+            return;
+        }
+
+        var (playwright, browser) = await LaunchBrowserAsync();
+        var errors = new List<string>();
+        try
+        {
+            var alice = await SignInAsync(browser, "alice", errors);
+            var dana = await SignInAsync(browser, "dana", errors);
+
+            await JoinLobbyAsync(alice, "Alice");
+            await JoinLobbyAsync(dana, "Dana", room: "Lab");
+
+            // Each lobby header names its own room.
+            await alice.Locator("h5", new() { HasText = "Room Main" }).WaitForAsync();
+            await dana.Locator("h5", new() { HasText = "Room Lab" }).WaitForAsync();
+
+            // N9: presence is room-scoped. A lobby with ONLY the local user
+            // renders "No other users online" — if the other room leaked into
+            // either snapshot or delta stream, that line would be replaced by
+            // the remote entry instead.
+            await alice.Locator("text=No other users online").WaitForAsync(new() { Timeout = 20_000 });
+            await dana.Locator("text=No other users online").WaitForAsync(new() { Timeout = 20_000 });
+            await Task.Delay(2000); // broadcaster coalescing window + margin
+            Assert.Equal(0, await alice.Locator("button[aria-label='Call Dana']").CountAsync());
+            Assert.Equal(0, await dana.Locator("button[aria-label='Call Alice']").CountAsync());
+
+            Assert.Empty(errors);
+        }
+        finally
+        {
+            if (errors.Count > 0)
+            {
+                _output.WriteLine("PAGE ERRORS: " + string.Join(" | ", errors));
+            }
+            await ExportTracesAsync(); // N4
+            await browser.CloseAsync();
+            playwright.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ChatHistory_PersistsAcrossReload()
+    {
+        if (!WebAppFixture.Enabled)
+        {
+            _output.WriteLine($"{WebAppFixture.EnvFlag}=1 not set; E2E skipped.");
+            return;
+        }
+
+        var (playwright, browser) = await LaunchBrowserAsync();
+        var errors = new List<string>();
+        try
+        {
+            var alice = await SignInAsync(browser, "alice", errors);
+            var bob = await SignInAsync(browser, "bob", errors);
+
+            await JoinLobbyAsync(alice, "Alice");
+            await JoinLobbyAsync(bob, "Bob");
+            await alice.Locator("button[aria-label='Call Bob']").WaitForAsync(new() { Timeout = 20_000 });
+
+            await alice.Locator("button[aria-label='Call Bob']").ClickAsync();
+            await bob.Locator("div[role='dialog'][aria-label='Incoming call']").WaitForAsync(new() { Timeout = 20_000 });
+            await bob.GetByRole(AriaRole.Button, new() { Name = "Accept" }).ClickAsync();
+            await bob.Locator(".call-timer").WaitForAsync(new() { Timeout = 20_000 });
+
+            await alice.Locator("input[aria-label='Chat message']").FillAsync("persist me");
+            await alice.GetByRole(AriaRole.Button, new() { Name = "Send" }).ClickAsync();
+            await bob.Locator(".chat-message .chat-body", new() { HasText = "persist me" })
+                .First.WaitForAsync(new() { Timeout = 20_000 });
+
+            // F3 guard: hang-up used to OVERWRITE the archive with the now-empty
+            // live transcript; a fresh call afterwards used to replace it too.
+            await alice.GetByRole(AriaRole.Button, new() { Name = "Hang Up" }).ClickAsync();
+            await bob.Locator("button[aria-label='Call Alice']").WaitForAsync(new() { Timeout = 20_000 });
+            // one second of idle lobby lets the persistence flush + delta land
+            await Task.Delay(1000);
+
+            await bob.ReloadAsync();
+            await bob.Locator("h4", new() { HasTextString = "Welcome to WebRTC Audio Caller" }).WaitForAsync(new() { Timeout = 45_000 });
+            await bob.Locator("input[placeholder='Your name']").FillAsync("Bob");
+            await bob.GetByRole(AriaRole.Button, new() { Name = "Join" }).ClickAsync();
+
+            await bob.Locator(".chat-history .chat-body", new() { HasText = "persist me" })
+                .First.WaitForAsync(new() { Timeout = 20_000 });
 
             Assert.Empty(errors);
         }
