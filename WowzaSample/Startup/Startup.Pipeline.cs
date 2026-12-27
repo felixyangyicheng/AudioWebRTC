@@ -8,20 +8,23 @@ internal static partial class AppConfiguration
         // T6: baseline CSP. 'unsafe-inline' is required by the inline appConfig
         // script + per-component inline style attributes; 'wasm-unsafe-eval'
         // lets the .NET WebAssembly runtime instantiate its module (no eval).
-        // connect-src covers the SignalR WebSocket, same-origin fetches and —
-        // W1 — the configured Wowza WHIP ingest origin.
+        // FIX: connect-src used bare ws:/wss: (ANY host) — the hub connects to
+        // the serving origin, so the WebSocket sources are now pinned to the
+        // request host per response (scheme-flexible without re-opening the
+        // exfiltration hole). Same-origin fetches (turn-credentials, antiforgery)
+        // ride on 'self'; W1 adds the configured Wowza WHIP ingest origin.
         var ingestOrigin = IngestOrigin(app.Configuration["Wowza:IngestUrl"]);
-        var csp =
-            "default-src 'self'; " +
-            "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; " +
-            "style-src 'self' 'unsafe-inline'; " +
-            "img-src 'self' data:; " +
-            "font-src 'self' data:; " +
-            $"connect-src 'self' ws: wss:{ingestOrigin}; " +
-            "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
         app.Use(async (http, next) =>
         {
-            http.Response.Headers.ContentSecurityPolicy = csp;
+            var host = http.Request.Host.ToString();
+            http.Response.Headers.ContentSecurityPolicy =
+                "default-src 'self'; " +
+                "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; " +
+                "style-src 'self' 'unsafe-inline'; " +
+                "img-src 'self' data:; " +
+                "font-src 'self' data:; " +
+                $"connect-src 'self' ws://{host} wss://{host}{ingestOrigin}; " +
+                "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
             await next();
         });
 
