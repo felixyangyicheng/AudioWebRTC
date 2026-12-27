@@ -50,11 +50,13 @@ public class WebApiTests : IClassFixture<AppFactory>
     }
 
     [Fact]
-    public async Task Health_IsAnonymous200()
+    public async Task Health_IsAnonymous200_WithChecksGreen()
     {
         var res = await NoRedirect.GetAsync("/health");
 
         Assert.Equal(System.Net.HttpStatusCode.OK, res.StatusCode);
+        // B12: the body is a real report now — CDR sink (disabled in tests = OK)
+        Assert.Equal("Healthy", (await res.Content.ReadAsStringAsync()).Trim());
     }
 
     [Fact]

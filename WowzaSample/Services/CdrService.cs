@@ -24,6 +24,10 @@ public interface ICdrWriter
 
     /// <summary>Most recent completed calls (newest first) for the lobby panel.</summary>
     ValueTask<List<CallSummary>> RecentAsync(int take = 10);
+
+    /// <summary>B12: readiness probe for /health (true when the sink is usable
+    /// — including the deliberate no-op sink).</summary>
+    ValueTask<bool> ProbeAsync();
 }
 
 /// <summary>
@@ -84,6 +88,8 @@ public sealed class NullCdrWriter : ICdrWriter
     public ValueTask WriteAsync(CallRecord record) => default;
 
     public ValueTask<List<CallSummary>> RecentAsync(int take = 10) => new([]);
+
+    public ValueTask<bool> ProbeAsync() => new(true); // disabled == healthy-by-design
 }
 
 internal sealed class SqliteCdrWriter : ICdrWriter, IDisposable
@@ -215,6 +221,28 @@ internal sealed class SqliteCdrWriter : ICdrWriter, IDisposable
     public void Dispose()
     {
     }
+
+    public ValueTask<bool> ProbeAsync()
+    {
+        try
+        {
+            if (!_initialized)
+            {
+                return new(false);
+            }
+
+            using var conn = Open();
+            using var cmd = conn.CreateCommand();
+            cmd.CommandText = "SELECT 1";
+            cmd.ExecuteScalar();
+            return new(true);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "CDR probe failed");
+            return new(false);
+        }
+    }
 }
 
 /// <summary>
@@ -318,4 +346,19 @@ public sealed class PostgresCdrWriter : ICdrWriter, IAsyncDisposable
     }
 
     public async ValueTask DisposeAsync() => await _dataSource.DisposeAsync();
+
+    public async ValueTask<bool> ProbeAsync()
+    {
+        try
+        {
+            await using var cmd = _dataSource.CreateCommand("SELECT 1");
+            await cmd.ExecuteScalarAsync();
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "CDR probe failed");
+            return false;
+        }
+    }
 }

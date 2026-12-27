@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using StackExchange.Redis;
 using WowzaSample.Services;
 
@@ -37,6 +38,17 @@ internal static partial class AppConfiguration
         // Coalesced updateUserList fan-out (perf P2).
         builder.Services.AddSingleton<IUserListBroadcaster, UserListBroadcaster>();
 
+        // B12: readiness probes ride /health — Redis only when the distributed
+        // registry is configured (in-proc deployments must not fail on its
+        // absence); the CDR sink probes itself (disabled sink = healthy).
+        var health = builder.Services.AddHealthChecks();
+        if (!string.IsNullOrWhiteSpace(redisConnection))
+        {
+            health.AddCheck<RedisStateHealthCheck>("redis-state");
+        }
+
+        health.AddCheck<CdrHealthCheck>("cdr");
+
         // CDR: SQLite call records when Sqlite:Path is configured; no-op sink otherwise.
         // N1: Postgres:ConnectionString takes priority (shared across replicas).
         builder.Services.AddSingleton<ICdrWriter>(sp => CdrService.Create(
@@ -45,6 +57,55 @@ internal static partial class AppConfiguration
             sp.GetRequiredService<ILoggerFactory>().CreateLogger("WowzaSample.Cdr"),
             builder.Configuration["Postgres:ConnectionString"]));
 
-        return builder;
+    return builder;
     }
+}
+
+/// <summary>B12: PING the shared multiplexer (registered by AddAppSignalR).</summary>
+internal sealed class RedisStateHealthCheck : Microsoft.Extensions.Diagnostics.HealthChecks.IHealthCheck
+{
+    private readonly IConnectionMultiplexer? _mux;
+
+    public RedisStateHealthCheck(IConnectionMultiplexer? mux) => _mux = mux;
+
+    public async Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult> CheckHealthAsync(
+        Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext context,
+        CancellationToken cancellationToken = default)
+    {
+        if (_mux is null)
+        {
+            return Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy(
+                "Redis configured but no multiplexer registered");
+        }
+
+        try
+        {
+            var rtt = await _mux.GetDatabase().PingAsync();
+            return rtt < TimeSpan.FromSeconds(2)
+                ? Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Healthy(
+                    $"Redis PING {rtt.TotalMilliseconds:N0} ms")
+                : Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Degraded(
+                    $"Redis PING {rtt.TotalMilliseconds:N0} ms");
+        }
+        catch (Exception ex)
+        {
+            return Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Unhealthy("Redis unreachable", ex);
+        }
+    }
+}
+
+/// <summary>B12: asks the CDR sink whether it is usable.</summary>
+internal sealed class CdrHealthCheck : Microsoft.Extensions.Diagnostics.HealthChecks.IHealthCheck
+{
+    private readonly ICdrWriter _cdr;
+
+    public CdrHealthCheck(ICdrWriter cdr) => _cdr = cdr;
+
+    public async Task<Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult> CheckHealthAsync(
+        Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckContext context,
+        CancellationToken cancellationToken = default)
+        => await _cdr.ProbeAsync()
+            ? Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Healthy()
+            : Microsoft.Extensions.Diagnostics.HealthChecks.HealthCheckResult.Degraded(
+                "call recording sink unavailable");
 }
