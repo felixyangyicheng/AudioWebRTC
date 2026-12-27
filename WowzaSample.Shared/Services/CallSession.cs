@@ -33,6 +33,10 @@ public sealed class CallSession : IAsyncDisposable
     // for good; lazily re-acquired on the next dial/accept.
     private bool _micLive;
     private CancellationTokenSource? _ringCts;
+    // FIX (R3 symmetry): the CALLER had a 30 s auto-recover, but an ignored
+    // INCOMING call left the dialog + ringing loop hanging indefinitely (the
+    // caller's own timeout never notifies the callee — it is not in a call).
+    private CancellationTokenSource? _incomingCts;
     private readonly TimeSpan _ringTimeout;
     // T1/M2: our perfect-negotiation role per partner (true = polite).
     // Recorded when the call direction is decided — BEFORE any signal can
@@ -186,6 +190,7 @@ public sealed class CallSession : IAsyncDisposable
         await _media.StopRingtoneAsync();
         await _media.SetTitleAsync(DefaultTitle);
 
+        CancelIncomingTimeout();
         Phase = CallPhase.InCall;
         Partners = [caller];
         Notify();
@@ -202,6 +207,7 @@ public sealed class CallSession : IAsyncDisposable
     {
         var caller = _incomingCaller;
         _incomingCaller = null;
+        CancelIncomingTimeout();
 
         await _media.StopRingtoneAsync();
         await _media.SetTitleAsync(DefaultTitle);
@@ -461,6 +467,7 @@ public sealed class CallSession : IAsyncDisposable
 
         await _media.PlayRingtoneAsync();
         await _media.SetTitleAsync($"📞 Incoming Call — {caller.Username}");
+        StartIncomingTimeout();
     }
 
     private async Task OnCallAcceptedAsync(User acceptingUser)
@@ -765,6 +772,37 @@ public sealed class CallSession : IAsyncDisposable
         _ringCts = null;
     }
 
+    private void StartIncomingTimeout()
+    {
+        CancelIncomingTimeout();
+        _incomingCts = new CancellationTokenSource();
+        _ = RunIncomingTimeoutAsync(_incomingCts.Token);
+    }
+
+    private void CancelIncomingTimeout()
+    {
+        _incomingCts?.Cancel();
+        _incomingCts?.Dispose();
+        _incomingCts = null;
+    }
+
+    private async Task RunIncomingTimeoutAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(_ringTimeout, ct);
+            if (_incomingCaller is { } caller)
+            {
+                _toast.ShowWarning($"Incoming call from {caller.Username} timed out — auto-declined.");
+                await DeclineIncomingAsync();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // answered / declined in time
+        }
+    }
+
     private async Task RunRingTimeoutAsync(CancellationToken ct)
     {
         try
@@ -794,6 +832,7 @@ public sealed class CallSession : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         CancelRingTimeout();
+        CancelIncomingTimeout();
         StopQualityPolling();
         await _media.StopRingtoneAsync();
     }

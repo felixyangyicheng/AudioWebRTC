@@ -714,6 +714,40 @@ public class CallSessionTests
     }
 
     [Fact]
+    public async Task IncomingTimeout_NoCalleeAction_AutoDeclinesAndWarns()
+    {
+        var (session, _, signaling, toasts) = CreateSession(TimeSpan.FromMilliseconds(30));
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await signaling.RaiseIncoming(Peer());
+
+            await Task.Delay(250);
+
+            Assert.Contains($"AnswerCall:False:{PeerId}", signaling.Calls);
+            Assert.Contains(toasts, t => t.Type == ToastType.Warning && t.Text.Contains("auto-declined"));
+            Assert.Equal(CallPhase.Idle, session.Phase);
+        }
+    }
+
+    [Fact]
+    public async Task IncomingAccepted_CancelsAutoDecline()
+    {
+        var (session, _, signaling, _) = CreateSession(TimeSpan.FromMilliseconds(400));
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await signaling.RaiseIncoming(Peer());
+            await session.AcceptIncomingAsync();
+
+            await Task.Delay(700);
+
+            Assert.DoesNotContain($"AnswerCall:False:{PeerId}", signaling.Calls);
+            Assert.Equal(CallPhase.InCall, session.Phase);
+        }
+    }
+
+    [Fact]
     public async Task OnReconnected_RejoinsHubAndRestoresConnected()
     {
         var (session, _, signaling, toasts) = CreateSession();
