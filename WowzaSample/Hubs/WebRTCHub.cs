@@ -53,11 +53,24 @@ namespace WowzaSample.Hubs
     /// N9: SignalR group membership scopes all room traffic.
     /// </summary>
     public async Task<string> Join(string username, string room)
-        {
-            room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim() is { Length: <= 32 } r ? r : "Main";
+    {
+        room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim() is { Length: <= 32 } r ? r : "Main";
 
-            try
-            {
+        // FIX: the login form caps the ACCOUNT at 32 chars, but the display
+        // name arrives from the client unchecked — a hostile tab could shove
+        // arbitrary blobs into every presence frame + Redis JSON blob.
+        username = (username ?? string.Empty).Trim();
+        if (username.Length is 0 or > 32)
+        {
+            Rejections.Add(1);
+            await Clients.Caller.callDeclined(
+                new User { Username = username, ConnectionId = Context.ConnectionId },
+                "A display name of 1-32 characters is required.");
+            return string.Empty;
+        }
+
+        try
+        {
                 // Add the new user
                 var joined = await _registry.TryAddUserAsync(new User
                 {

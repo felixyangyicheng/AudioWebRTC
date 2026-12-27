@@ -128,6 +128,24 @@ public class WebRTCHubTests
                 It.Is<string>(s => s.Contains("lobby is full"))), Times.Once);
     }
 
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")] // 33 chars
+    public async Task Join_InvalidUsername_IsRejectedWithoutRegistering(string username)
+    {
+        var b = CreateHub(CallerId);
+        var hub = b.Build();
+
+        var id = await hub.Join(username, "Main");
+
+        Assert.Equal(string.Empty, id);
+        Assert.Empty(b.Registry.SnapshotUsers());
+        b.CallerProxy.Verify(
+            p => p.callDeclined(It.IsAny<User>(), It.Is<string>(s => s.Contains("1-32"))),
+            Times.Once);
+    }
+
     [Fact]
     public async Task Join_AppendsToExistingUsers()
     {

@@ -14,7 +14,7 @@
                 <div class="modal-body">
                     <p>Please enter your name to join:</p>
                     <input type="text" class="form-control" @bind-value="_username"
-                           @bind-value:event="oninput" placeholder="Your name"
+                           @bind-value:event="oninput" placeholder="Your name" maxlength="32"
                            @onkeydown="OnKeyDown" autofocus />
                     @* N9: lobby room (default Main). *@
                     <label for="room-input" style="margin-top:10px;">Room</label>
