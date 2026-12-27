@@ -106,4 +106,43 @@ public class HomeTests : TestContext
             Assert.Contains(_media.Calls, c => c.StartsWith("title:📞"));
         }
     }
+
+    [Fact]
+    public async Task IncomingCall_EscKeyDeclinesAndClosesDialog()
+    {
+        var (cut, session) = RenderConnectedHome();
+        await using (session)
+        {
+            await cut.InvokeAsync(() => _signaling.RaiseIncoming(
+                new User { Username = "Bob", ConnectionId = PeerId }));
+
+            // A1: keyboard path — Escape on the dialog declines the call.
+            cut.Find("div[aria-label='Incoming call'] button.btn-success")
+               .KeyDown(new Microsoft.AspNetCore.Components.Web.KeyboardEventArgs { Key = "Escape" });
+
+            Assert.Contains($"AnswerCall:False:{PeerId}", _signaling.Calls);
+            Assert.DoesNotContain("Incoming Call", cut.Markup);
+        }
+    }
+
+    [Fact]
+    public async Task MeshJoin_RendersOneAudioLanePerPartner()
+    {
+        var (cut, session) = RenderConnectedHome();
+        await using (session)
+        {
+            // 1:1 established first (impolite side: we dialed).
+            await cut.InvokeAsync(() => _signaling.RaiseAccepted(
+                new User { Username = "Bob", ConnectionId = PeerId }));
+            Assert.Single(cut.FindAll("audio[data-partner]"));
+
+            // M2: Carol joins OUR call → a second partner lane appears.
+            await cut.InvokeAsync(() => _signaling.RaiseCallJoined(
+                new User { Username = "Carol", ConnectionId = "conn-carl" }));
+
+            Assert.Equal(2, cut.FindAll("audio[data-partner]").Count);
+            Assert.Contains("peer:conn-carl:True", _media.Calls); // polite vs the joiner
+            Assert.Contains("Carol", cut.Markup);
+        }
+    }
 }
