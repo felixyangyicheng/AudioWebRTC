@@ -195,11 +195,11 @@ public class WebRTCService : IMediaBridge
         return Task.CompletedTask;
     }
 
-    /// <summary>N6: per-leg quality JSON from the bridge (RTT/loss/kbps).</summary>
-    public async Task<string?> GetPeerStatsJsonAsync(string partnerId)
+    /// <summary>N6/C15: whole-conference quality JSON from the bridge ([{partnerId,…}]).</summary>
+    public async Task<string?> GetPeerStatsAllJsonAsync(string partnerIdsJson)
     {
         var module = await EnsureInitializedAsync();
-        return await module.InvokeSafeAsync<string>("peerStats", partnerId);
+        return await module.InvokeSafeAsync<string>("peerStatsAll", partnerIdsJson);
     }
 
     // ── N10: screen sharing ──

@@ -681,21 +681,15 @@ public sealed class CallSession : IAsyncDisposable
             using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
             while (await timer.WaitForNextTickAsync(ct))
             {
+                // C15: ONE bridge hop per poll for the whole conference.
+                var ids = Partners.Select(p => p.ConnectionId).ToList();
                 var list = new List<PeerQuality>();
-                foreach (var partner in Partners)
+                if (ParseStatsArray(await _media.GetPeerStatsAllJsonAsync(JsonSerializer.Serialize(ids))) is { } entries)
                 {
-                    var json = await _media.GetPeerStatsJsonAsync(partner.ConnectionId);
-                    if (ParseStats(json) is not { } stats)
+                    foreach (var e in entries)
                     {
-                        continue;
+                        list.Add(new PeerQuality(e.PartnerId, e.RttMs, Math.Round(e.LossPct, 1), e.Kbps, e.JitterMs));
                     }
-
-                    list.Add(new PeerQuality(
-                        partner.ConnectionId,
-                        stats.RttMs,
-                        Math.Round(stats.LossPct, 1),
-                        stats.Kbps,
-                        stats.JitterMs));
                 }
 
                 Quality = list;
@@ -711,7 +705,7 @@ public sealed class CallSession : IAsyncDisposable
     /// <summary>Typed bridge contract for the peerStats payload (JS↔C# wire shape).</summary>
     private static readonly JsonSerializerOptions StatsOpts = new(JsonSerializerDefaults.Web);
 
-    private static PeerStatsWire? ParseStats(string? json)
+    private static List<PeerStatsWire>? ParseStatsArray(string? json)
     {
         if (json is null)
         {
@@ -720,7 +714,7 @@ public sealed class CallSession : IAsyncDisposable
 
         try
         {
-            return JsonSerializer.Deserialize<PeerStatsWire>(json, StatsOpts);
+            return JsonSerializer.Deserialize<List<PeerStatsWire>>(json, StatsOpts);
         }
         catch (JsonException)
         {

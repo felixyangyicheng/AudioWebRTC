@@ -10,4 +10,4 @@ public sealed record PeerQuality(string PartnerId, int? RttMs, double LossPct, i
 
 /// <summary>Wire shape of the bridge's peerStats() payload (typed instead of
 /// hand-rolled JsonDocument poking — the field names ARE the JS↔C# contract).</summary>
-public sealed record PeerStatsWire(int? RttMs, double LossPct, int Kbps, int JitterMs);
+public sealed record PeerStatsWire(string PartnerId, int? RttMs, double LossPct, int Kbps, int JitterMs);

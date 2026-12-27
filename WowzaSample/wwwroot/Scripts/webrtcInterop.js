@@ -505,8 +505,8 @@ export function sendChat(partnerId, text) {
     return false;
 }
 
-/** N6: compute per-leg call quality (RTT, packet loss %, receive kbps). */
-export async function peerStats(partnerId) {
+/** N6/C15: compute per-leg call quality (RTT, packet loss %, receive kbps). */
+async function computeStats(partnerId) {
     const pc = state.connections[partnerId];
     if (!pc) return null;
 
@@ -546,6 +546,19 @@ export async function peerStats(partnerId) {
         kbps: Math.round(kbps),
         jitterMs: Math.round(jitter * 1000),
     });
+}
+
+/** C15: ONE interop hop per poll for the whole conference.
+ *  partnerIdsJson = JSON array; returns [{partnerId, rttMs, …}]. */
+export async function peerStatsAll(partnerIdsJson) {
+    const out = [];
+    for (const id of JSON.parse(partnerIdsJson)) {
+        const stats = await computeStats(id);
+        if (stats) {
+            out.push({ partnerId: id, ...JSON.parse(stats) });
+        }
+    }
+    return JSON.stringify(out);
 }
 
 // ── W1: Wowza WHIP ingest (RFC 9477 publish of the local mic stream) ──

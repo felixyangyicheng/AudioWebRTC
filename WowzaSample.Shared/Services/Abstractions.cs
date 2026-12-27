@@ -96,8 +96,9 @@ public interface IMediaBridge : IAsyncDisposable
     /// (ICE failure / ingest closed) so the session UI can resync.</summary>
     event Action? OnWhipStopped;
 
-    // N6: per-leg call quality; returns the bridge's stats JSON (or null).
-    Task<string?> GetPeerStatsJsonAsync(string partnerId);
+    // N6/C15: whole-conference quality in ONE interop hop; returns the
+    // bridge's stats-array JSON ([{partnerId,…}]) or null.
+    Task<string?> GetPeerStatsAllJsonAsync(string partnerIdsJson);
 
     // ── N10: screen sharing ──
 
