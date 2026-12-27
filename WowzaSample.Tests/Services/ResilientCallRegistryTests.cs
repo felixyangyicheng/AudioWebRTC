@@ -89,7 +89,7 @@ public class ResilientCallRegistryTests
 
         var returnedId = await hub.Join("alice", "Main");
 
-        Assert.Equal("conn-x", returnedId);
+        Assert.Equal(string.Empty, returnedId); // 1.9: empty = the join was rejected
         caller.Verify(
             p => p.callDeclined(
                 It.Is<User>(u => u.Username == "alice" && u.ConnectionId == "conn-x"),

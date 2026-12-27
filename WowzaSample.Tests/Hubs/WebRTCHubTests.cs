@@ -22,7 +22,7 @@ public class WebRTCHubTests
 
     private sealed class HubBuilder(string connectionId)
     {
-        public CallRegistry Registry { get; } = new();
+        public CallRegistry Registry { get; set; } = new();
 
         public Mock<IHubCallerClients<IWebRTCHub>> ClientsMock { get; } = new();
         public Mock<IWebRTCHub> CallerProxy { get; } = new();
@@ -100,6 +100,32 @@ public class WebRTCHubTests
             p => p.updateUserList(It.Is<List<User>>(l => l.Count == 1 && l[0].Username == "Alice")),
             Times.Once); // D1: authoritative full sync goes to the joiner only
         b.BroadcasterMock.Verify(x => x.NotifyChanged(), Times.Once);
+    }
+
+    [Fact]
+    public async Task Join_ReturnsConnectionId_OnSuccess()
+    {
+        var b = CreateHub(CallerId);
+        var hub = b.Build();
+
+        Assert.Equal(CallerId, await hub.Join("Alice", "Main"));
+    }
+
+    [Fact]
+    public async Task Join_WhenLobbyFull_ReturnsEmptyAndDeclines()
+    {
+        var b = CreateHub(CallerId);
+        b.Registry = new CallRegistry(maxUsers: 1);
+        b.Registry.AddUser(new User { Username = "Occupant", ConnectionId = "conn-occ" });
+        var hub = b.Build();
+
+        var id = await hub.Join("Alice", "Main");
+
+        Assert.Equal(string.Empty, id); // rejection signal for the client
+        Assert.DoesNotContain(b.Registry.SnapshotUsers(), u => u.ConnectionId == CallerId);
+        b.CallerProxy.Verify(
+            p => p.callDeclined(It.Is<User>(x => x.Username == "Alice"),
+                It.Is<string>(s => s.Contains("lobby is full"))), Times.Once);
     }
 
     [Fact]

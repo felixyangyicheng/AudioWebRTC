@@ -45,11 +45,14 @@ namespace WowzaSample.Hubs
         /// skipNegotiation (P7/T2) the JS client cannot read connection.connectionId,
         /// so the hub is the source of truth (E2E bug found by T1).
         /// </summary>
-        /// <summary>
-        /// Joins a lobby room and returns the server-side connection id.
-        /// N9: SignalR group membership scopes all room traffic.
-        /// </summary>
-        public async Task<string> Join(string username, string room)
+    /// <summary>
+    /// Joins a lobby room and returns the server-side connection id.
+    /// An EMPTY return means the join was REJECTED (S3 lobby full / backend
+    /// down) — the client must treat it as a failed start, not a connection
+    /// (the human-readable reason still arrives via callDeclined).
+    /// N9: SignalR group membership scopes all room traffic.
+    /// </summary>
+    public async Task<string> Join(string username, string room)
         {
             room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim() is { Length: <= 32 } r ? r : "Main";
 
@@ -63,16 +66,16 @@ namespace WowzaSample.Hubs
                     Room = room,
                 });
 
-                if (!joined)
-                {
-                    // S3: lobby capacity reached — reject politely.
-                    _logger.LogInformation("Join rejected (lobby full): {Username} {ConnectionId}", username, Context.ConnectionId);
-                    Rejections.Add(1);
-                    await Clients.Caller.callDeclined(
-                        new User { Username = username, ConnectionId = Context.ConnectionId },
-                        "The lobby is full. Please try again later.");
-                    return Context.ConnectionId;
-                }
+            if (!joined)
+            {
+                // S3: lobby capacity reached — reject politely.
+                _logger.LogInformation("Join rejected (lobby full): {Username} {ConnectionId}", username, Context.ConnectionId);
+                Rejections.Add(1);
+                await Clients.Caller.callDeclined(
+                    new User { Username = username, ConnectionId = Context.ConnectionId },
+                    "The lobby is full. Please try again later.");
+                return string.Empty;
+            }
 
                 Joins.Add(1);
                 _logger.LogDebug("Join: {Username} {ConnectionId} room {Room}", username, Context.ConnectionId, room);
@@ -87,16 +90,16 @@ namespace WowzaSample.Hubs
 
                 return Context.ConnectionId;
             }
-            catch (CallStateUnavailableException ex)
-            {
-                // T: state backend down even after retries — degrade, never fault the circuit.
-                _logger.LogWarning(ex, "Join degraded: {Username}", username);
-                await Clients.Caller.callDeclined(
-                    new User { Username = username, ConnectionId = Context.ConnectionId },
-                    UnavailableMessage);
-                return Context.ConnectionId;
-            }
+        catch (CallStateUnavailableException ex)
+        {
+            // T: state backend down even after retries — degrade, never fault the circuit.
+            _logger.LogWarning(ex, "Join degraded: {Username}", username);
+            await Clients.Caller.callDeclined(
+                new User { Username = username, ConnectionId = Context.ConnectionId },
+                UnavailableMessage);
+            return string.Empty;
         }
+    }
 
         public override async Task OnDisconnectedAsync(Exception? exception)
         {

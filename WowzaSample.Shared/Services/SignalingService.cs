@@ -63,6 +63,18 @@ public class SignalingService : ISignaling
 
         MyConnectionId = connectionId
             ?? throw new InvalidOperationException("JS runtime disconnected while starting signaling.");
+
+        if (connectionId.Length == 0)
+        {
+            // The hub REJECTED the join (S3 lobby full / T backend down) and the
+            // human-readable reason arrived via callDeclined. Close the fresh
+            // connection (otherwise it leaks) and fail the start so the UI can
+            // retry instead of showing "Connected" for a user nobody sees.
+            await module.InvokeVoidSafeAsync("stop");
+            throw new InvalidOperationException(
+                "The signaling server declined the join (lobby full or unavailable).");
+        }
+
         _started = true;
     }
 
