@@ -1,0 +1,25 @@
+# D21: keep CPM pins + workflow actions fresh (the 3.1→11 UMD gap showed why).
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      aspnetcore:
+        patterns:
+          - "Microsoft.AspNetCore.*"
+          - "Microsoft.JSInterop"
+          - "Microsoft.Data.Sqlite"
+      test-stack:
+        patterns:
+          - "xunit*"
+          - "Moq"
+          - "bunit"
+          - "AngleSharp"
+          - "Microsoft.NET.Test.Sdk"
+          - "Microsoft.Playwright"
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly

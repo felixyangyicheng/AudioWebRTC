@@ -1,5 +1,7 @@
 # WebRTC Audio Caller — Blazor Edition
 
+[![CI](https://github.com/felixyangyicheng/AudioWebRTC/actions/workflows/ci.yml/badge.svg)](https://github.com/felixyangyicheng/AudioWebRTC/actions/workflows/ci.yml)
+
 Peer-to-peer audio calling demo using **WebRTC** for media and **SignalR** for signaling, built with **ASP.NET Core Blazor**. Includes mesh conferences, P2P text chat (DataChannels), SQLite call-history (CDR), optional Wowza WHIP publishing and optional Redis for distributed hub state.
 
 Originally an MVC + jQuery app (ASP.NET Core 2.1), migrated to .NET 11 and now running its interactive UI as **Blazor WebAssembly** (Web App static shell + interactive-WASM page) with a pure C# UI and minimal ES-module JS bridges.
