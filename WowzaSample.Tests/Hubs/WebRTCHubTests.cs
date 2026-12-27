@@ -146,6 +146,37 @@ public class WebRTCHubTests
             Times.Once);
     }
 
+    [Theory]
+    [InlineData("a/b")]
+    [InlineData("%dodgy%")]
+    [InlineData("tab\there")]
+    [InlineData("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")] // 33 chars
+    public async Task Join_InvalidRoomName_IsRejectedNotSilentlyMain(string room)
+    {
+        var b = CreateHub(CallerId);
+        var hub = b.Build();
+
+        var id = await hub.Join("Alice", room);
+
+        Assert.Equal(string.Empty, id); // B8: bad shape is an explicit rejection
+        Assert.Empty(b.Registry.SnapshotUsers());
+        b.CallerProxy.Verify(
+            p => p.callDeclined(It.IsAny<User>(), It.Is<string>(s => s.Contains("Room names"))),
+            Times.Once);
+    }
+
+    [Fact]
+    public async Task Join_EmptyRoom_DefaultsToMain()
+    {
+        var b = CreateHub(CallerId);
+        var hub = b.Build();
+
+        Assert.Equal(CallerId, await hub.Join("Alice", "   "));
+
+        var user = Assert.Single(b.Registry.SnapshotUsers());
+        Assert.Equal("Main", user.Room);
+    }
+
     [Fact]
     public async Task Join_AppendsToExistingUsers()
     {

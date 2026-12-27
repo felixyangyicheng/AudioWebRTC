@@ -20,11 +20,12 @@ namespace WowzaSample.Services;
 /// u:{connId}             JSON(User)         TTL presence   — presence record
 /// c:{connId}             JSON({users:[…]})  TTL presence   — one per member
 /// o:{caller}|{callee}    JSON(CallOffer)    TTL presence   — pending offer
-/// idx:users              SET connIds                        — enumeration index
-/// idx:calls              SET connIds                        — members in a call
-/// idx:offers             SET pair fields                    — enumeration index
-/// ofr:{callerId}         SET calleeIds                      — caller fan-out + cap
-/// </code>
+    /// idx:users              SET connIds                        — enumeration index
+    /// idx:calls              SET connIds                        — members in a call
+    /// idx:offers             SET pair fields                    — enumeration index
+    /// ofr:{callerId}         SET calleeIds                      — caller fan-out + cap
+    /// idx:rooms              SET room names                     — B8 room budget (self-pruned)
+    /// </code>
 /// </summary>
 public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisposable
 {
@@ -128,13 +129,16 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         return removed
         """;
 
-    // KEYS: idx:users ; ARGV: userPrefix, callPrefix, room ("" = all rooms, N9)
+    // KEYS: idx:users, idx:rooms ; ARGV: userPrefix, callPrefix, room ("" = all, N9)
+    // B8: also self-heals idx:rooms (crashed instances left rooms behind).
     private const string SnapshotUsersLua = """
         local out = {}
+        local seenRooms = {}
         for _, m in ipairs(redis.call('SMEMBERS', KEYS[1])) do
             local s = redis.call('GET', ARGV[1] .. m)
             if s then
                 local u = cjson.decode(s)
+                if u.Room then seenRooms[u.Room] = true end
                 if ARGV[3] == '' or u.Room == ARGV[3] then
                     u.InCall = (redis.call('EXISTS', ARGV[2] .. m) == 1)
                     table.insert(out, cjson.encode(u))
@@ -142,6 +146,9 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
             else
                 redis.call('SREM', KEYS[1], m)
             end
+        end
+        for _, rm in ipairs(redis.call('SMEMBERS', KEYS[2])) do
+            if not seenRooms[rm] then redis.call('SREM', KEYS[2], rm) end
         end
         return out
         """;
@@ -185,8 +192,10 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
     private readonly IDatabase _db;
     private readonly string _p;            // key prefix
     private readonly RedisKey _idxUsers, _idxCalls, _idxCallers, _idxOffers;
+    private readonly RedisKey _idxRooms; // B8: distinct-room budget (self-pruned)
     private readonly int _maxUsers;
     private readonly int _maxOffersPerCaller;
+    private readonly int _maxRooms; // B8; 0 = unlimited
     private readonly TimeSpan _presenceTtl;
 
     /// <summary>Normalized connection string: tolerate Redis being down at
@@ -206,9 +215,10 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         string keyPrefix = "{webrtc}",
         int maxUsers = 0,
         int maxPendingOffersPerCaller = 0,
+        int maxRooms = 0,
         TimeSpan? presenceTtl = null)
         : this(ConnectLazily(connectionString), ownsMultiplexer: true,
-            keyPrefix, maxUsers, maxPendingOffersPerCaller, presenceTtl)
+            keyPrefix, maxUsers, maxPendingOffersPerCaller, maxRooms, presenceTtl)
     {
     }
 
@@ -221,9 +231,10 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         string keyPrefix = "{webrtc}",
         int maxUsers = 0,
         int maxPendingOffersPerCaller = 0,
+        int maxRooms = 0,
         TimeSpan? presenceTtl = null)
         : this(multiplexer, ownsMultiplexer: false, keyPrefix, maxUsers,
-            maxPendingOffersPerCaller, presenceTtl)
+            maxPendingOffersPerCaller, maxRooms, presenceTtl)
     {
     }
 
@@ -233,6 +244,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         string keyPrefix,
         int maxUsers,
         int maxPendingOffersPerCaller,
+        int maxRooms,
         TimeSpan? presenceTtl)
     {
         _mux = multiplexer;
@@ -243,8 +255,10 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
         _idxCalls = keyPrefix + "idx:calls";
         _idxCallers = keyPrefix + "idx:callers";
         _idxOffers = keyPrefix + "idx:offers";
+        _idxRooms = keyPrefix + "idx:rooms";
         _maxUsers = maxUsers;
         _maxOffersPerCaller = maxPendingOffersPerCaller;
+        _maxRooms = maxRooms;
         _presenceTtl = presenceTtl ?? TimeSpan.FromSeconds(120);
     }
 
@@ -278,12 +292,20 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
                 end
                 if live >= max then return 0 end
             end
+            // B8: a BRAND-NEW room needs budget; existing rooms always admit.
+            local maxr = tonumber(ARGV[7])
+            if maxr > 0 and redis.call('SISMEMBER', KEYS[3], ARGV[6]) == 0
+                and redis.call('SCARD', KEYS[3]) >= maxr then
+                return 0
+            end
             redis.call('SET', KEYS[1], ARGV[2], 'EX', ARGV[3])
             redis.call('SADD', KEYS[2], ARGV[1])
+            redis.call('SADD', KEYS[3], ARGV[6])
             return 1
             """,
-            [UserKey(user.ConnectionId), _idxUsers],
-            [user.ConnectionId, Serialize(user), (int)_presenceTtl.TotalSeconds, _maxUsers, _p]).ConfigureAwait(false);
+            [UserKey(user.ConnectionId), _idxUsers, _idxRooms],
+            [user.ConnectionId, Serialize(user), (int)_presenceTtl.TotalSeconds, _maxUsers, _p,
+                user.Room, _maxRooms]).ConfigureAwait(false);
         return (long)result == 1;
     }
 
@@ -291,14 +313,40 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
     {
         // Drop presence (indexed) and leave any active call atomically enough
         // for a demo: the leave script prunes call index/keys.
-        await _db.ScriptEvaluateAsync(
+        // B8: also reports the departed room, then reclaims it from idx:rooms
+        // when no live user remains in it.
+        var departed = await _db.ScriptEvaluateAsync(
             """
+            local uj = redis.call('GET', KEYS[1])
             redis.call('DEL', KEYS[1])
             redis.call('SREM', KEYS[2], ARGV[1])
-            return 1
+            if uj then
+                local ok, u = pcall(cjson.decode, uj)
+                if ok and u.Room then return u.Room end
+            end
+            return ''
             """,
             [UserKey(connectionId), _idxUsers],
             [connectionId]).ConfigureAwait(false);
+
+        var room = (string?)departed;
+        if (!string.IsNullOrEmpty(room))
+        {
+            await _db.ScriptEvaluateAsync(
+                """
+                for _, m in ipairs(redis.call('SMEMBERS', KEYS[1])) do
+                    local s = redis.call('GET', ARGV[2] .. 'u:' .. m)
+                    if s then
+                        local ok, u = pcall(cjson.decode, s)
+                        if ok and u.Room == ARGV[1] then return 0 end
+                    end
+                end
+                redis.call('SREM', KEYS[2], ARGV[1])
+                return 1
+                """,
+                [_idxUsers, _idxRooms],
+                [room!, _p]).ConfigureAwait(false);
+        }
 
         await _db.ScriptEvaluateAsync(
             LeaveCallLua,
@@ -315,7 +363,7 @@ public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDispos
     public async ValueTask<List<User>> GetUserListSnapshotAsync(string? room = null)
     {
         var result = await _db.ScriptEvaluateAsync(
-            SnapshotUsersLua, [_idxUsers], [_p + "u:", _p + "c:", room ?? ""]).ConfigureAwait(false);
+            SnapshotUsersLua, [_idxUsers, _idxRooms], [_p + "u:", _p + "c:", room ?? ""]).ConfigureAwait(false);
         return ToUserList(result);
     }
 

@@ -18,6 +18,10 @@ public abstract class CallRegistryBehaviorTests
     /// <summary>Limited-capacity variant for S3 tests; null = suite not supported/skipped.</summary>
     protected abstract Task<ICallRegistry?> CreateWithLimitsAsync(int maxUsers, int maxOffersPerCaller);
 
+    /// <summary>B8 variant carrying a distinct-room budget; null = skip.</summary>
+    protected virtual Task<ICallRegistry?> CreateWithRoomCapAsync(int maxRooms)
+        => Task.FromResult<ICallRegistry?>(null);
+
     protected virtual Task CleanupAsync(ICallRegistry registry) => Task.CompletedTask;
 
     private static User U(string name, string id) => new() { Username = name, ConnectionId = id };
@@ -251,6 +255,27 @@ public abstract class CallRegistryBehaviorTests
         }
         finally { await CleanupAsync(r); }
     }
+
+    [Fact]
+    public async Task RoomBudget_RejectsThirdRoomUntilOneIsFreed()
+    {
+        var r = await CreateWithRoomCapAsync(2);
+        if (r is null) return;
+        try
+        {
+            static User UR(string name, string id, string room) =>
+                new() { Username = name, ConnectionId = id, Room = room };
+
+            Assert.True(await r.TryAddUserAsync(UR("A", "a", "One")));
+            Assert.True(await r.TryAddUserAsync(UR("B", "b", "Two")));
+            Assert.False(await r.TryAddUserAsync(UR("C", "c", "Three"))); // B8: new room over budget
+            Assert.True(await r.TryAddUserAsync(UR("D", "d", "One")));    // existing room always admits
+
+            await r.RemoveUserAsync("b"); // frees "Two" (reclaim/self-prune per implementation)
+            Assert.True(await r.TryAddUserAsync(UR("E", "e", "Three")));
+        }
+        finally { await CleanupAsync(r); }
+    }
 }
 
 public sealed class InMemoryCallRegistryBehaviorTests : CallRegistryBehaviorTests
@@ -259,6 +284,9 @@ public sealed class InMemoryCallRegistryBehaviorTests : CallRegistryBehaviorTest
 
     protected override Task<ICallRegistry?> CreateWithLimitsAsync(int maxUsers, int maxOffersPerCaller)
         => Task.FromResult<ICallRegistry?>(new CallRegistry(maxUsers, maxOffersPerCaller));
+
+    protected override Task<ICallRegistry?> CreateWithRoomCapAsync(int maxRooms)
+        => Task.FromResult<ICallRegistry?>(new CallRegistry(maxRooms: maxRooms));
 }
 
 /// <summary>
@@ -291,6 +319,17 @@ public sealed class RedisCallRegistryBehaviorTests : CallRegistryBehaviorTests
 
         return Task.FromResult<ICallRegistry?>(
             new RedisCallRegistry(Connection, $"{_prefix}limits{Guid.NewGuid():N}:", maxUsers, maxOffersPerCaller));
+    }
+
+    protected override Task<ICallRegistry?> CreateWithRoomCapAsync(int maxRooms)
+    {
+        if (Connection is null)
+        {
+            return Task.FromResult<ICallRegistry?>(null);
+        }
+
+        return Task.FromResult<ICallRegistry?>(
+            new RedisCallRegistry(Connection, $"{_prefix}rooms{Guid.NewGuid():N}:", maxRooms: maxRooms));
     }
 
     protected override async Task CleanupAsync(ICallRegistry registry)

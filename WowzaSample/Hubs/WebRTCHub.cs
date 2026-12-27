@@ -18,6 +18,14 @@ namespace WowzaSample.Hubs
         private const string UnavailableMessage =
             "Signaling service is temporarily unavailable — please retry.";
 
+        // B8: the room-name shape whitelist (see Join).
+        internal const string DefaultRoom = "Main";
+
+        internal static readonly System.Text.RegularExpressions.Regex RoomPattern =
+            new(@"^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,31}$",
+                System.Text.RegularExpressions.RegexOptions.CultureInvariant |
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
         // N6: counters for ops dashboards (dotnet-counters / EventListener / OTel).
         internal static readonly Meter Meter = new("WowzaWebRTC.Signaling", "1.0");
         internal static readonly Counter<long> Joins = Meter.CreateCounter<long>("signaling.joins", description: "Lobby joins");
@@ -52,7 +60,25 @@ namespace WowzaSample.Hubs
         /// </summary>
         public async Task<string> Join(string username, string room)
         {
-            room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim() is { Length: <= 32 } r ? r : "Main";
+            // B8: rooms are a CLIENT-SUPPLIED namespace (SignalR groups + Redis
+            // index members). Empty -> default; bad shape -> REJECT with a
+            // reason instead of the old silent fallback to "Main" (typing
+            // "room/7" meant unknowingly sharing with everyone). Rooms are
+            // case-sensitive labels; the shape whitelist keeps arbitrary
+            // strings out of group names and stored JSON.
+            room = (room ?? string.Empty).Trim();
+            if (room.Length == 0)
+            {
+                room = DefaultRoom;
+            }
+            else if (!RoomPattern.IsMatch(room))
+            {
+                Rejections.Add(1);
+                await Clients.Caller.callDeclined(
+                    new User { Username = username, ConnectionId = Context.ConnectionId },
+                    "Room names may use letters, digits, spaces, dot, dash or underscore (1-32 chars).");
+                return string.Empty;
+            }
 
             // FIX: the login form caps the ACCOUNT at 32 chars, but the display
             // name arrives from the client unchecked — a hostile tab could shove
@@ -79,12 +105,12 @@ namespace WowzaSample.Hubs
 
                 if (!joined)
                 {
-                    // S3: lobby capacity reached — reject politely.
-                    _logger.LogInformation("Join rejected (lobby full): {Username} {ConnectionId}", username, Context.ConnectionId);
+                    // S3 + B8: user cap or room cap reached — reject politely.
+                    _logger.LogInformation("Join rejected (capacity): {Username} {ConnectionId} room {Room}", username, Context.ConnectionId, room);
                     Rejections.Add(1);
                     await Clients.Caller.callDeclined(
                         new User { Username = username, ConnectionId = Context.ConnectionId },
-                        "The lobby is full. Please try again later.");
+                        "The lobby is full or the room budget is exhausted — try again later.");
                     return string.Empty;
                 }
 

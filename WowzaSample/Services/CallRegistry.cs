@@ -28,11 +28,14 @@ public sealed class CallRegistry : ICallRegistry
     // S3: 0 = unlimited. Guards demo deployments against unbounded growth.
     private readonly int _maxUsers;
     private readonly int _maxOffersPerCaller;
+    // B8: cap on DISTINCT rooms (groups/index entries a client could mint).
+    private readonly int _maxRooms;
 
-    public CallRegistry(int maxUsers = 0, int maxPendingOffersPerCaller = 0)
+    public CallRegistry(int maxUsers = 0, int maxPendingOffersPerCaller = 0, int maxRooms = 0)
     {
         _maxUsers = maxUsers;
         _maxOffersPerCaller = maxPendingOffersPerCaller;
+        _maxRooms = maxRooms;
     }
 
     public void AddUser(User user) => TryAddUser(user);
@@ -44,6 +47,14 @@ public sealed class CallRegistry : ICallRegistry
             if (_maxUsers > 0 && !_users.ContainsKey(user.ConnectionId) && _users.Count >= _maxUsers)
             {
                 return false;
+            }
+
+            if (_maxRooms > 0 &&
+                !_users.ContainsKey(user.ConnectionId) &&
+                !_users.Values.Any(u => u.Room == user.Room) &&
+                _users.Values.Select(u => u.Room).Distinct().Count() >= _maxRooms)
+            {
+                return false; // B8: brand-new room but the room budget is spent
             }
 
             _users[user.ConnectionId] = user;
