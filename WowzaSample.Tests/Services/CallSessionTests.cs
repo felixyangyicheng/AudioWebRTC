@@ -590,6 +590,31 @@ public class CallSessionTests
         }
     }
 
+    [Fact]
+    public async Task WhipPublish_DiesAtBridge_SessionSyncsOffWithWarning()
+    {
+        var (session, media, signaling, toasts) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await session.ToggleWowzaPublishAsync();
+            Assert.True(session.PublishingToWowza);
+
+            // The bridge reports the live publish died (ICE failed / ingest closed).
+            media.RaiseWhipStopped();
+
+            Assert.False(session.PublishingToWowza);
+            Assert.Contains(toasts, t => t.Type == ToastType.Warning && t.Text.Contains("Wowza"));
+
+            // A user-initiated stop afterwards must not double-report.
+            media.RaiseWhipStopped();
+            Assert.Equal(1, toasts.Count(t => t.Type == ToastType.Warning && t.Text.Contains("Wowza")));
+        }
+    }
+
     // ────────────────────────── N10: screen share ──────────────────────────
 
     [Fact]

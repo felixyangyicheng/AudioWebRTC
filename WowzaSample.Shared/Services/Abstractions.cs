@@ -89,6 +89,10 @@ public interface IMediaBridge : IAsyncDisposable
     Task WhipStopAsync();
     Task<bool> WhipActiveAsync();
 
+    /// <summary>Raised when the bridge reports a live WHIP publish has died
+    /// (ICE failure / ingest closed) so the session UI can resync.</summary>
+    event Action? OnWhipStopped;
+
     // N6: per-leg call quality; returns the bridge's stats JSON (or null).
     Task<string?> GetPeerStatsJsonAsync(string partnerId);
 

@@ -523,7 +523,10 @@ export async function whipPublish() {
         return true;
     }
 
-    const pc = new RTCPeerConnection({ iceServers: [] });
+    // FIX: the WHIP leg negotiates with the ingest server over the SAME ICE
+    // config as everything else — an empty iceServers list made publishing work
+    // only when Wowza was directly reachable (host/LAN), never across a NAT.
+    const pc = new RTCPeerConnection(await peerConfig());
     state.localStream.getTracks().forEach((track) => {
         pc.addTransceiver(track, { direction: "sendonly" });
     });
@@ -546,7 +549,13 @@ export async function whipPublish() {
     whip = { pc };
     pc.onconnectionstatechange = () => {
         if (pc.connectionState === "failed" || pc.connectionState === "closed") {
+            // FIX: a silently-dropped publish left the .NET UI claiming
+            // "Publishing to Wowza" forever — report the death to .NET.
+            const wasLive = !!whip;
             whipStop();
+            if (wasLive && state.dotNetRef) {
+                state.dotNetRef.invokeMethodAsync("OnWhipState", "stopped");
+            }
         }
     };
     console.log("WebRTC: WHIP publish connected to " + url);

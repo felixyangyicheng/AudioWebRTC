@@ -194,6 +194,21 @@ public class WebRTCService : IMediaBridge
         return await module.InvokeSafeAsync<bool>("whipActive");
     }
 
+    /// <summary>Raised when a live WHIP publish died inside the bridge.</summary>
+    public event Action? OnWhipStopped;
+
+    /// <summary>Called by JS when the WHIP peer connection fails or closes (state sync).</summary>
+    [JSInvokable("OnWhipState")]
+    public Task OnWhipStateFromJS(string state)
+    {
+        if (state == "stopped")
+        {
+            OnWhipStopped?.Invoke();
+        }
+
+        return Task.CompletedTask;
+    }
+
     /// <summary>N6: per-leg quality JSON from the bridge (RTT/loss/kbps).</summary>
     public async Task<string?> GetPeerStatsJsonAsync(string partnerId)
     {

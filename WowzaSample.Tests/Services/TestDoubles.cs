@@ -77,6 +77,9 @@ internal sealed class FakeMedia : IMediaBridge
     public Task WhipStopAsync() { Calls.Add("whip:stop"); return Task.CompletedTask; }
     public Task<bool> WhipActiveAsync() => Task.FromResult(Calls.Contains("whip:publish") && !Calls.Contains("whip:stop"));
 
+    public event Action? OnWhipStopped;
+    public void RaiseWhipStopped() => OnWhipStopped?.Invoke();
+
     public Task RaiseLocalDescription(string partnerId, string descriptionJson)
         => OnLocalDescription?.Invoke(partnerId, descriptionJson) ?? Task.CompletedTask;
 

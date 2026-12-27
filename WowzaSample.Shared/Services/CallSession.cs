@@ -336,6 +336,19 @@ public sealed class CallSession : IAsyncDisposable
         _media.OnPeerState += OnPeerStateAsync;
         _media.OnChat += OnChatAsync;
 
+        // WHIP publishes that die inside the bridge (ICE failure, ingest went
+        // away) must flip our UI flag too — the toggle button would otherwise
+        // claim "Publishing" forever.
+        _media.OnWhipStopped += () =>
+        {
+            if (PublishingToWowza)
+            {
+                PublishingToWowza = false;
+                _toast.ShowWarning("Wowza publish was interrupted (media path failed).");
+                Notify();
+            }
+        };
+
         // T1: the bridge owns SDP negotiation (perfect negotiation); whatever
         // offer/answer it produces is simply relayed over the hub.
         _media.OnLocalDescription += async (partnerId, descriptionJson) =>
