@@ -50,7 +50,7 @@ public sealed class ThrottlingHubFilter : IHubFilter
         }
 
         using (_logger.BeginScope(new Dictionary<string, object>
-            { ["ConnectionId"] = connectionId }))
+        { ["ConnectionId"] = connectionId }))
         {
             return await next(invocationContext);
         }

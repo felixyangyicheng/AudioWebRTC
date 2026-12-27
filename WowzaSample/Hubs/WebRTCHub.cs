@@ -51,24 +51,24 @@ namespace WowzaSample.Hubs
         /// N9: SignalR group membership scopes all room traffic.
         /// </summary>
         public async Task<string> Join(string username, string room)
-    {
-        room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim() is { Length: <= 32 } r ? r : "Main";
-
-        // FIX: the login form caps the ACCOUNT at 32 chars, but the display
-        // name arrives from the client unchecked — a hostile tab could shove
-        // arbitrary blobs into every presence frame + Redis JSON blob.
-        username = (username ?? string.Empty).Trim();
-        if (username.Length is 0 or > 32)
         {
-            Rejections.Add(1);
-            await Clients.Caller.callDeclined(
-                new User { Username = username, ConnectionId = Context.ConnectionId },
-                "A display name of 1-32 characters is required.");
-            return string.Empty;
-        }
+            room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim() is { Length: <= 32 } r ? r : "Main";
 
-        try
-        {
+            // FIX: the login form caps the ACCOUNT at 32 chars, but the display
+            // name arrives from the client unchecked — a hostile tab could shove
+            // arbitrary blobs into every presence frame + Redis JSON blob.
+            username = (username ?? string.Empty).Trim();
+            if (username.Length is 0 or > 32)
+            {
+                Rejections.Add(1);
+                await Clients.Caller.callDeclined(
+                    new User { Username = username, ConnectionId = Context.ConnectionId },
+                    "A display name of 1-32 characters is required.");
+                return string.Empty;
+            }
+
+            try
+            {
                 // Add the new user
                 var joined = await _registry.TryAddUserAsync(new User
                 {
@@ -77,16 +77,16 @@ namespace WowzaSample.Hubs
                     Room = room,
                 });
 
-            if (!joined)
-            {
-                // S3: lobby capacity reached — reject politely.
-                _logger.LogInformation("Join rejected (lobby full): {Username} {ConnectionId}", username, Context.ConnectionId);
-                Rejections.Add(1);
-                await Clients.Caller.callDeclined(
-                    new User { Username = username, ConnectionId = Context.ConnectionId },
-                    "The lobby is full. Please try again later.");
-                return string.Empty;
-            }
+                if (!joined)
+                {
+                    // S3: lobby capacity reached — reject politely.
+                    _logger.LogInformation("Join rejected (lobby full): {Username} {ConnectionId}", username, Context.ConnectionId);
+                    Rejections.Add(1);
+                    await Clients.Caller.callDeclined(
+                        new User { Username = username, ConnectionId = Context.ConnectionId },
+                        "The lobby is full. Please try again later.");
+                    return string.Empty;
+                }
 
                 Joins.Add(1);
                 _logger.LogDebug("Join: {Username} {ConnectionId} room {Room}", username, Context.ConnectionId, room);
@@ -101,16 +101,16 @@ namespace WowzaSample.Hubs
 
                 return Context.ConnectionId;
             }
-        catch (CallStateUnavailableException ex)
-        {
-            // T: state backend down even after retries — degrade, never fault the circuit.
-            _logger.LogWarning(ex, "Join degraded: {Username}", username);
-            await Clients.Caller.callDeclined(
-                new User { Username = username, ConnectionId = Context.ConnectionId },
-                UnavailableMessage);
-            return string.Empty;
+            catch (CallStateUnavailableException ex)
+            {
+                // T: state backend down even after retries — degrade, never fault the circuit.
+                _logger.LogWarning(ex, "Join degraded: {Username}", username);
+                await Clients.Caller.callDeclined(
+                    new User { Username = username, ConnectionId = Context.ConnectionId },
+                    UnavailableMessage);
+                return string.Empty;
+            }
         }
-    }
 
         public override async Task OnDisconnectedAsync(Exception? exception)
         {
