@@ -25,6 +25,9 @@ Browser                                  Server
 - **Mesh calls** — dialing an in-call user joins their conference; every member keeps one WebRTC leg per partner (`callJoined`/`callStarted`); partial hangup drops one leg only
 - **Perfect negotiation** — single-initiator SDP (caller/joiner offers audio+chat in one SDP; answerers only answer): no glare, no m-line reorder races
 - **Text chat** — DataChannel "chat" per leg, P2P, queued while connecting, never touches the hub
+- **Screen sharing (N10)** — getDisplayMedia video track added to every live leg, per-partner video lanes
+- **Rooms (N9)** — named lobbies; presence, dialing and deltas are room-scoped
+- **TURN REST (N11)** — optional ephemeral HMAC credentials (`Turn:ApiKey`) instead of static secrets
 - **CDR** — every destroyed call recorded to SQLite (`Sqlite:Path`): participants, start/end, duration, reason; lobby "Recent Calls" panel
 - **Wowza (W1)** — optional WHIP ingest publish of the mic (`Wowza:IngestUrl`), CSP-pinned
 - **CallRegistry** (`Services/CallRegistry.cs`) — thread-safe singleton for users/calls/offers; compound ops (`TryStartCall`, `LeaveCall`) are atomic
@@ -67,7 +70,8 @@ AudioWebRTC/
 │   ├── Hubs/WebRTCHub.cs            # SignalR signaling hub
 │   ├── Services/                    # CallRegistry / RedisCallRegistry / UserListBroadcaster
 │   └── wwwroot/Scripts/             # signalingBridge.js + webrtcInterop.js (ES modules)
-└── WowzaSample.Tests/               # xUnit + Moq + bUnit (66 tests)
+├── WowzaSample.Tests/               # xUnit + Moq + bUnit (132 unit/component tests)
+└── WowzaSample.Tests.E2E/           # Playwright browser flows (opt-in, E2E_ENABLED=1)
 ```
 
 ## Quick Start
@@ -118,8 +122,11 @@ dotnet user-secrets --project WowzaSample set "Turn:Urls" "turn:yourserver:3478?
 dotnet user-secrets --project WowzaSample set "Turn:Username" "your-user"
 dotnet user-secrets --project WowzaSample set "Turn:Credential" "your-pass"
 ```
-They are server-rendered into `window.appConfig.turnServer` (empty `urls` skips TURN).
-Production should prefer a TURN REST API issuing short-lived HMAC credentials.
+They are server-rendered (signed-in visitors only) into `window.appConfig.turnServer`
+(empty or placeholder `urls` skips TURN). Production should prefer the built-in TURN
+REST API: set `Turn:ApiKey` to the coturn `use-auth-secret` and browsers fetch
+short-lived HMAC credentials (RFC 9304) from `/api/turn-credentials` instead (N11).
+Optionally set `Auth:Password` (user-secrets) to require a shared sign-in password.
 
 ### CORS
 Allowed browser origins come from configuration (S5): `Cors:AllowedOrigins` in
@@ -138,8 +145,11 @@ SignalR uses **MessagePack** frames when the browser bundles are present
 protocol; the client falls back to JSON automatically if the bundles fail to load.
 
 ### SignalR scale-out
-Set `SignalR:Redis` in `appsettings.json` (e.g. `localhost:6379,abortConnect=false`) to enable
-the Redis backplane for multi-instance broadcast. `CallRegistry` domain state remains per-process.
+Set `SignalR:Redis` in `appsettings.json` (e.g. `localhost:6379,abortConnect=false`) and
+the app becomes fully multi-instance: the same connection string enables BOTH the SignalR
+broadcast backplane AND the distributed `RedisCallRegistry` domain state (Lua-atomic
+compound ops + TTL self-heal, P15/C1) over ONE shared StackExchange.Redis multiplexer.
+Unset = in-process `CallRegistry` + single-instance broadcast.
 
 ## Tech Stack
 
@@ -148,5 +158,5 @@ the Redis backplane for multi-instance broadcast. `CallRegistry` domain state re
 | Framework | ASP.NET Core 11.0.1 (GA) |
 | UI | Blazor Web App — static shell + interactive WebAssembly page (P16) |
 | Real-time | SignalR (signaling) + WebRTC (media) |
-| Testing | xUnit 2.9 + Moq 4.20 + bUnit 1.40 + Playwright E2E (109 unit/component + 2 browser flows) |
+| Testing | xUnit 2.9 + Moq 4.20 + bUnit 1.40 + Playwright E2E (132 unit/component + 2 browser flows) |
 | Browser APIs | getUserMedia, RTCPeerConnection, Web Audio API |
