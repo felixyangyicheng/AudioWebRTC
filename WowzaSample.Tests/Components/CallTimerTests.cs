@@ -12,7 +12,24 @@ public class CallTimerTests : TestContext
     private static int ParseSeconds(string mmss)
     {
         var parts = mmss.Split(':');
-        return int.Parse(parts[0]) * 60 + int.Parse(parts[1]);
+        return parts.Length switch
+        {
+            3 => int.Parse(parts[0]) * 3600 + int.Parse(parts[1]) * 60 + int.Parse(parts[2]),
+            _ => int.Parse(parts[0]) * 60 + int.Parse(parts[1]),
+        };
+    }
+
+    [Fact]
+    public void PastOneHour_RendersHColonMMSS_InsteadOfWrapping()
+    {
+        var start = DateTime.UtcNow.AddMinutes(-70);
+        var cut = RenderComponent<CallTimer>(p => p
+            .Add(c => c.Visible, true)
+            .Add(c => c.StartUtc, start));
+
+        var text = cut.Find(".call-timer").TextContent;
+        Assert.Matches(@"\d{1,2}:\d{2}:\d{2}", text); // FIX: was mm:ss only -> wrapped to 10:00
+        Assert.InRange(ParseSeconds(text), 4200, 4215);
     }
 
     [Fact]

@@ -2,7 +2,9 @@
 
 @if (_startUtc is not null)
 {
-    <div class="call-timer">@_elapsed.ToString(@"mm\:ss")</div>
+    @* FIX: mm:ss alone wrapped past 59 min back to 00 (long mesh meetings);
+       switch to h:mm:ss once an hour has elapsed. *@
+    <div class="call-timer">@(_elapsed.TotalHours >= 1 ? _elapsed.ToString(@"h\:mm\:ss") : _elapsed.ToString(@"mm\:ss"))</div>
 }
 
 @code {
