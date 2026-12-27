@@ -28,6 +28,10 @@ public sealed class CallSession : IAsyncDisposable
 
     private User? _incomingCaller;
     private bool _wired;
+    // FIX: the mic used to be acquired once at join and held FOREVER (recording
+    // indicator lit even when disconnected). Released when the transport dies
+    // for good; lazily re-acquired on the next dial/accept.
+    private bool _micLive;
     private CancellationTokenSource? _ringCts;
     private readonly TimeSpan _ringTimeout;
     // T1/M2: our perfect-negotiation role per partner (true = polite).
@@ -106,6 +110,7 @@ public sealed class CallSession : IAsyncDisposable
             SetTransport(TransportState.Initializing, "Requesting microphone access...");
             await _media.InitializeAsync();
             var deviceLabel = await _media.GetUserMediaAsync();
+            _micLive = true;
             _toast.ShowSuccess($"Microphone ready: {deviceLabel}");
 
             SetTransport(TransportState.Initializing, "Connecting to signaling server...");
@@ -148,6 +153,11 @@ public sealed class CallSession : IAsyncDisposable
             return;
         }
 
+        if (!await EnsureMicAsync())
+        {
+            return; // mic gone (device unplugged / permission revoked) — stay idle
+        }
+
         Phase = CallPhase.Calling;
         Partners = [user];
         Notify();
@@ -164,6 +174,12 @@ public sealed class CallSession : IAsyncDisposable
         _incomingCaller = null;
         if (caller is null)
         {
+            return;
+        }
+
+        if (!await EnsureMicAsync())
+        {
+            await DeclineIncomingAsync(); // can't talk without a mic
             return;
         }
 
@@ -322,7 +338,8 @@ public sealed class CallSession : IAsyncDisposable
         _signaling.OnSignalReceived += OnSignalReceivedAsync;
         _signaling.OnReconnecting += _ => { OnTransportLost("Connection lost. Reconnecting...", TransportState.Reconnecting); return Task.CompletedTask; };
         _signaling.OnReconnected += OnReconnectedAsync;
-        _signaling.OnDisconnected += _ => { OnTransportLost("Disconnected from signaling server.", TransportState.Disconnected); return Task.CompletedTask; };
+        _signaling.OnDisconnected += async _ =>
+            await OnTransportLostAsync("Disconnected from signaling server.", TransportState.Disconnected);
 
         _media.OnIceCandidate += async (partnerId, candidateJson) =>
         {
@@ -651,6 +668,55 @@ public sealed class CallSession : IAsyncDisposable
         {
             _toast.ShowWarning(message);
         }
+    }
+
+    private async Task OnTransportLostAsync(string message, TransportState state)
+    {
+        OnTransportLost(message, state);
+        if (state != TransportState.Disconnected)
+        {
+            return;
+        }
+
+        // The hub hung us up server-side too; keep media ground-truth (R2) and
+        // free the microphone so the OS recording light goes off.
+        CancelRingTimeout();
+        ResetCallState();
+        _ = _media.CloseAllConnectionsAsync();
+        await ReleaseMicAsync();
+    }
+
+    /// <summary>Ensure a live local mic stream; false (with a toast) when it cannot be re-acquired.</summary>
+    private async Task<bool> EnsureMicAsync()
+    {
+        if (_micLive)
+        {
+            return true;
+        }
+
+        try
+        {
+            var label = await _media.GetUserMediaAsync();
+            _micLive = true;
+            _toast.ShowSuccess($"Microphone ready: {label}");
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _toast.ShowError($"Microphone unavailable: {ex.Message}");
+            return false;
+        }
+    }
+
+    private async Task ReleaseMicAsync()
+    {
+        if (!_micLive)
+        {
+            return;
+        }
+
+        _micLive = false;
+        await _media.StopLocalStreamAsync();
     }
 
     private void ResetCallState()

@@ -58,6 +58,10 @@ public interface IMediaBridge : IAsyncDisposable
 
     Task InitializeAsync();
     Task<string> GetUserMediaAsync();
+
+    /// <summary>Stop and release the local media stream (mic free / re-acquire flow).</summary>
+    Task StopLocalStreamAsync();
+
     Task PlayRingtoneAsync();
     Task StopRingtoneAsync();
     /// <param name="polite">Perfect-negotiation role: answering side polite=true, caller false.</param>

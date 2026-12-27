@@ -273,6 +273,13 @@ export function setTitle(title) {
 /** Get user audio media */
 export async function getUserMedia() {
     try {
+        // Re-acquire after a release: stop the PREVIOUS stream first, or its
+        // tracks leak (two live mics, double AEC work, stuck recording light).
+        if (state.localStream) {
+            state.localStream.getTracks().forEach((t) => t.stop());
+            state.localStream = null;
+        }
+
         // Perf P8: explicit processing chain + audio-only (no video pipeline).
         const stream = await navigator.mediaDevices.getUserMedia({
             audio: {

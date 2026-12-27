@@ -27,6 +27,8 @@ internal sealed class FakeMedia : IMediaBridge
         return Task.FromResult("Mic-A");
     }
 
+    public Task StopLocalStreamAsync() { Calls.Add("stopLocalStream"); return Task.CompletedTask; }
+
     public Task PlayRingtoneAsync() { Calls.Add("ringtone"); return Task.CompletedTask; }
     public Task StopRingtoneAsync() { Calls.Add("stopRingtone"); return Task.CompletedTask; }
     public Task CreatePeerConnectionAsync(string partnerId, bool polite) { Calls.Add($"peer:{partnerId}:{polite}"); return Task.CompletedTask; }

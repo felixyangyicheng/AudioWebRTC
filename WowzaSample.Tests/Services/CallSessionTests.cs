@@ -750,6 +750,52 @@ public class CallSessionTests
         }
     }
 
+    [Fact]
+    public async Task OnDisconnected_ReleasesMic_AndNextDialReAcquiresIt()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            Assert.Equal(1, media.Calls.Count(c => c == "getUserMedia"));
+
+            await signaling.RaiseDisconnected("server gone");
+
+            // devices freed: all legs closed + local stream stopped
+            Assert.Contains("closeAll", media.Calls);
+            Assert.Contains("stopLocalStream", media.Calls);
+            Assert.Equal(CallPhase.Idle, session.Phase);
+
+            // back online (R4 cold-reconnect path) — the NEXT dial must re-take
+            // the microphone that the disconnect released
+            await signaling.RaiseReconnected(MyId);
+            await session.CallAsync(Peer());
+
+            Assert.Equal(2, media.Calls.Count(c => c == "getUserMedia")); // lazily re-acquired
+            Assert.Equal(CallPhase.Calling, session.Phase);
+            Assert.Contains($"CallUser:{PeerId}", signaling.Calls);
+        }
+    }
+
+    [Fact]
+    public async Task CallAsync_WhenMicCannotBeReacquired_StaysIdle()
+    {
+        var (session, media, signaling, toasts) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await signaling.RaiseDisconnected("gone");
+            await signaling.RaiseReconnected(MyId);
+            media.GetUserMediaError = "Permission revoked";
+
+            await session.CallAsync(Peer());
+
+            Assert.Equal(CallPhase.Idle, session.Phase);
+            Assert.DoesNotContain($"CallUser:{PeerId}", signaling.Calls);
+            Assert.Contains(toasts, t => t.Type == ToastType.Error && t.Text.Contains("Microphone unavailable"));
+        }
+    }
+
     // ────────────────────────── Test doubles ──────────────────────────
     // (FakeMedia / FakeSignaling now live in TestDoubles.cs — T7.)
 }
