@@ -18,6 +18,9 @@ public class SignalingService : ISignaling
     private IJSObjectReference? _module;
     private DotNetObjectReference<SignalingService>? _dotNetRef;
     private bool _started;
+    // FIX (N9): remembered so a post-reconnect Rejoin lands in the SAME room
+    // (the hub Join defaults a missing room to "Main").
+    private string _room = "Main";
 
     public string? MyConnectionId { get; private set; }
     public string? MyUsername { get; private set; }
@@ -51,6 +54,7 @@ public class SignalingService : ISignaling
         if (_started) return;
 
         MyUsername = username;
+        _room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim();
         _dotNetRef = DotNetObjectReference.Create(this);
 
         var module = await ModuleAsync();
@@ -88,7 +92,7 @@ public class SignalingService : ISignaling
         if (MyUsername != null)
         {
             var module = await ModuleAsync();
-            await module.InvokeVoidSafeAsync("invoke", "Join", MyUsername);
+            await module.InvokeVoidSafeAsync("invoke", "Join", MyUsername, _room);
         }
     }
 
