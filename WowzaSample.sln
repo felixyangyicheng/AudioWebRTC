@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WowzaSample.Tests", "WowzaS
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WowzaSample.Tests.E2E", "WowzaSample.Tests.E2E\WowzaSample.Tests.E2E.csproj", "{5F825CBF-9979-4975-AF9B-E53E7ECAD38B}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "WowzaSample.Tests.Integration", "WowzaSample.Tests.Integration\WowzaSample.Tests.Integration.csproj", "{5B6E467B-0951-4DEE-AABD-98EE401E287D}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -83,6 +85,18 @@ Global
 		{5F825CBF-9979-4975-AF9B-E53E7ECAD38B}.Release|x64.Build.0 = Release|Any CPU
 		{5F825CBF-9979-4975-AF9B-E53E7ECAD38B}.Release|x86.ActiveCfg = Release|Any CPU
 		{5F825CBF-9979-4975-AF9B-E53E7ECAD38B}.Release|x86.Build.0 = Release|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Debug|x64.Build.0 = Debug|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Debug|x86.Build.0 = Debug|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Release|x64.ActiveCfg = Release|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Release|x64.Build.0 = Release|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Release|x86.ActiveCfg = Release|Any CPU
+		{5B6E467B-0951-4DEE-AABD-98EE401E287D}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

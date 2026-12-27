@@ -1,0 +1,117 @@
+using System.Text.RegularExpressions;
+
+using Microsoft.AspNetCore.Mvc.Testing;
+
+using Xunit;
+
+namespace WowzaSample.Tests.Integration;
+
+/// <summary>
+/// C13: the REAL app pipeline in-process (no browser): login gate + returnUrl,
+/// antiforgery cookie login flow, hub [Authorize] 401, CSP pinning, /health,
+/// and the auth-gated window.appConfig rendering.
+/// </summary>
+public sealed class AppFactory : WebApplicationFactory<Program>
+{
+    protected override void ConfigureWebHost(Microsoft.AspNetCore.Hosting.IWebHostBuilder builder)
+    {
+        builder.UseSetting("Sqlite:Path", ""); // CDR no-op sink: no file writes from tests
+        base.ConfigureWebHost(builder);
+    }
+}
+
+public class WebApiTests : IClassFixture<AppFactory>
+{
+    private readonly AppFactory _factory;
+
+    public WebApiTests(AppFactory factory) => _factory = factory;
+
+    private HttpClient NoRedirect =>
+        _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+    [Fact]
+    public async Task AnonymousRoot_RedirectsToLoginCarryingReturnUrl()
+    {
+        var res = await NoRedirect.GetAsync("/");
+
+        Assert.Equal(System.Net.HttpStatusCode.Found, res.StatusCode);
+        Assert.StartsWith("/login?returnUrl=", res.Headers.Location!.ToString());
+    }
+
+    [Fact]
+    public async Task LoginPage_HasAntiforgery_AndBlankTurnCredsForAnonymous()
+    {
+        var client = _factory.CreateClient();
+        var html = await client.GetStringAsync("/login");
+
+        Assert.Contains("__RequestVerificationToken", html);
+        // appConfig is visible (layout) but the credential fields are auth-gated.
+        Assert.Contains("""turnServer: {"urls":"","username":"","credential":""}""", html);
+    }
+
+    [Fact]
+    public async Task Health_IsAnonymous200()
+    {
+        var res = await NoRedirect.GetAsync("/health");
+
+        Assert.Equal(System.Net.HttpStatusCode.OK, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task Csp_PinsWebSocketsToTheServingHost()
+    {
+        var res = await NoRedirect.GetAsync("/login");
+        var csp = res.Headers.GetValues("Content-Security-Policy").Single();
+
+        Assert.Contains("connect-src 'self' ws://", csp);
+        Assert.DoesNotContain("ws: wss:", csp); // bare scheme wildcards re-opened exfiltration
+    }
+
+    [Fact]
+    public async Task HubEndpoint_Anonymous_Answers401_NotLoginRedirect()
+    {
+        // S2: an anonymous request into /Hubs must get a 401 from the cookie
+        // events (XHR/WS clients cannot follow a 302 to an HTML login page).
+        // GET keeps antiforgery out of the picture; authz fires either way.
+        var client = _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+        var res = await client.GetAsync("/Hubs/WebRTCHub/negotiate?negotiateVersion=1");
+
+        Assert.Equal(System.Net.HttpStatusCode.Unauthorized, res.StatusCode);
+    }
+
+    [Fact]
+    public async Task LoginFlow_AntiforgeryPost_HonorsReturnUrl_AndUnlocksTheLobby()
+    {
+        var client = NoRedirect;
+
+        var login = await client.GetAsync("/login");
+        var html = await login.Content.ReadAsStringAsync();
+        var token = Regex.Match(html, "name=\"__RequestVerificationToken\" value=\"([^\"]+)\"").Groups[1].Value;
+        Assert.NotEmpty(token);
+
+        var post = await client.PostAsync("/account/login?returnUrl=%2F",
+            new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["username"] = "tester",
+                ["__RequestVerificationToken"] = token,
+            }));
+
+        Assert.Equal(System.Net.HttpStatusCode.Found, post.StatusCode);
+        Assert.Equal("/", post.Headers.Location!.ToString());
+
+        var home = await client.GetAsync("/");
+        Assert.Equal(System.Net.HttpStatusCode.OK, home.StatusCode);
+        var body = await home.Content.ReadAsStringAsync();
+        Assert.Contains("Signed in as", body); // server-rendered identity from the cookie
+    }
+
+    [Fact]
+    public async Task LoginPost_WithoutAntiforgery_IsRejected()
+    {
+        var post = await NoRedirect.PostAsync("/account/login",
+            new FormUrlEncodedContent(new Dictionary<string, string> { ["username"] = "forged" }));
+
+        Assert.Equal(System.Net.HttpStatusCode.Found, post.StatusCode);
+        Assert.Equal("/login", post.Headers.Location!.ToString());
+    }
+}

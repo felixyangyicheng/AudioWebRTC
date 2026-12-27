@@ -15,3 +15,8 @@ app.MapAuthEndpoints();
 app.MapAppEndpoints();
 
 app.Run();
+
+// C13: expose the entry point to WebApplicationFactory<Program> integration tests.
+public partial class Program
+{
+}
