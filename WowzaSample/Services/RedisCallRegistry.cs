@@ -20,12 +20,12 @@ namespace WowzaSample.Services;
 /// u:{connId}             JSON(User)         TTL presence   — presence record
 /// c:{connId}             JSON({users:[…]})  TTL presence   — one per member
 /// o:{caller}|{callee}    JSON(CallOffer)    TTL presence   — pending offer
-    /// idx:users              SET connIds                        — enumeration index
-    /// idx:calls              SET connIds                        — members in a call
-    /// idx:offers             SET pair fields                    — enumeration index
-    /// ofr:{callerId}         SET calleeIds                      — caller fan-out + cap
-    /// idx:rooms              SET room names                     — B8 room budget (self-pruned)
-    /// </code>
+/// idx:users              SET connIds                        — enumeration index
+/// idx:calls              SET connIds                        — members in a call
+/// idx:offers             SET pair fields                    — enumeration index
+/// ofr:{callerId}         SET calleeIds                      — caller fan-out + cap
+/// idx:rooms              SET room names                     — B8 room budget (self-pruned)
+/// </code>
 /// </summary>
 internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisposable
 {

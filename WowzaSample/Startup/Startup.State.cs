@@ -61,7 +61,7 @@ internal static partial class AppConfiguration
             sp.GetRequiredService<ILoggerFactory>().CreateLogger("WowzaSample.Cdr"),
             builder.Configuration["Postgres:ConnectionString"]));
 
-    return builder;
+        return builder;
     }
 }
 
