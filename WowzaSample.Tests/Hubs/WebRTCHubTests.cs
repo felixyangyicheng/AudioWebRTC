@@ -178,6 +178,30 @@ public class WebRTCHubTests
     }
 
     [Fact]
+    public async Task Join_DuplicateNameInRoom_GetsDisambiguatingSuffix()
+    {
+        var b = CreateHub(TargetId);
+        b.AddUser("Alice", CallerId);
+        var hub = b.Build();
+
+        Assert.Equal(TargetId, await hub.Join("alice", "Main")); // case-insensitive clash
+
+        Assert.Equal("alice (2)", b.Registry.FindUser(TargetId)!.Username);
+    }
+
+    [Fact]
+    public async Task Join_SameNameInAnotherRoom_StaysUnchanged()
+    {
+        var b = CreateHub(TargetId);
+        b.AddUser("Alice", CallerId); // Main
+        var hub = b.Build();
+
+        await hub.Join("Alice", "Lab");
+
+        Assert.Equal("Alice", b.Registry.FindUser(TargetId)!.Username);
+    }
+
+    [Fact]
     public async Task Join_AppendsToExistingUsers()
     {
         var b = CreateHub(TargetId);

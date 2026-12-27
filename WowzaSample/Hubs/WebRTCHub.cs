@@ -95,6 +95,13 @@ namespace WowzaSample.Hubs
 
             try
             {
+                // B9: the display name is how people find each other (dial
+                // buttons, chat archive keys, CDR rows all take it verbatim) —
+                // two "Alice"s in one lobby made all three ambiguous. Suffix
+                // collisions room-locally, case-insensitively.
+                var taken = await _registry.GetUserListSnapshotAsync(room) ?? [];
+                username = UniqueName(username, taken.Where(u => u.ConnectionId != Context.ConnectionId));
+
                 // Add the new user
                 var joined = await _registry.TryAddUserAsync(new User
                 {
@@ -415,6 +422,43 @@ namespace WowzaSample.Hubs
         }
 
         #region Private Helpers
+
+        /// <summary>B9: first free variant of <paramref name="baseName"/> in the
+        /// room ("Alice" → "Alice (2)" → "Alice (3)"…), always ≤ 32 chars.</summary>
+        private static string UniqueName(string baseName, IEnumerable<User> taken)
+        {
+            var names = new HashSet<string>(taken.Select(u => u.Username), StringComparer.OrdinalIgnoreCase);
+            if (!names.Contains(baseName))
+            {
+                return baseName;
+            }
+
+            for (var n = 2; n < 1000; n++)
+            {
+                var suffix = string.Concat(" (", n, ")");
+                var candidate = string.Create(
+                    Math.Min(baseName.Length, 32 - suffix.Length) + suffix.Length,
+                    (baseName, suffix),
+                    static (span, s) =>
+                    {
+                        var cut = s.baseName.Length;
+                        if (cut + s.suffix.Length > 32)
+                        {
+                            cut = 32 - s.suffix.Length;
+                        }
+
+                        s.baseName.AsSpan(0, cut).CopyTo(span);
+                        s.suffix.CopyTo(span[cut..]);
+                    });
+
+                if (!names.Contains(candidate))
+                {
+                    return candidate;
+                }
+            }
+
+            return baseName; // pathological: 999 name collisions in one room
+        }
 
         private void SendUserListUpdate()
         {
