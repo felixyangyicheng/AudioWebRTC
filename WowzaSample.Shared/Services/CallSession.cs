@@ -452,6 +452,14 @@ public sealed class CallSession : IAsyncDisposable
 
     private async Task OnIncomingCallAsync(User caller)
     {
+        // FIX: an incoming while we are dialling or in a call must not steal
+        // the single dialog slot — politely decline; the live call continues.
+        if (Phase != CallPhase.Idle)
+        {
+            await _signaling.AnswerCallAsync(false, caller.ConnectionId);
+            return;
+        }
+
         // FIX: the dialog holds ONE pending caller — a second incoming used to
         // silently overwrite the first, orphaning its offer until the caller's
         // ring timeout. Auto-decline the stale one before adopting the new.
@@ -472,6 +480,14 @@ public sealed class CallSession : IAsyncDisposable
 
     private async Task OnCallAcceptedAsync(User acceptingUser)
     {
+        // FIX: the registry only marks busy at call START — we can be dialed
+        // while still RINGING someone and get accepted simultaneously; entering
+        // a call releases any pending incoming instead of stacking dialogs.
+        if (_incomingCaller is not null)
+        {
+            await DeclineIncomingAsync();
+        }
+
         Phase = CallPhase.InCall;
         Partners = [acceptingUser];
         Notify();
@@ -487,6 +503,11 @@ public sealed class CallSession : IAsyncDisposable
     // member (perfect negotiation then produces one offer per peer).
     private async Task OnCallStartedAsync(List<User> members)
     {
+        if (_incomingCaller is not null)
+        {
+            await DeclineIncomingAsync(); // same exclusivity as OnCallAccepted
+        }
+
         Phase = CallPhase.InCall;
         Partners = members.ToList();
         Notify();

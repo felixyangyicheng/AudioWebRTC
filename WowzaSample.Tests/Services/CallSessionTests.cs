@@ -237,6 +237,47 @@ public class CallSessionTests
     }
 
     [Fact]
+    public async Task IncomingWhileInCall_DeclinedWithoutStealingTheDialog()
+    {
+        var (session, _, signaling, _) = CreateSession();
+        var dialogs = 0;
+        session.IncomingCallReceived += _ => dialogs++;
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer()); // InCall with Bob
+
+            var carl = new User { Username = "Carl", ConnectionId = "conn-carl" };
+            await signaling.RaiseIncoming(carl);
+
+            Assert.Contains($"AnswerCall:False:{carl.ConnectionId}", signaling.Calls);
+            Assert.Equal(0, dialogs); // dialog never popped
+            Assert.Single(session.Partners); // Bob untouched
+        }
+    }
+
+    [Fact]
+    public async Task EnteringCallWhilePendingIncoming_ReleasesThePendingOne()
+    {
+        var (session, _, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+
+            var carl = new User { Username = "Carl", ConnectionId = "conn-carl" };
+            await signaling.RaiseIncoming(carl); // Carl rings while our dial is out
+            await session.CallAsync(Peer());
+
+            await signaling.RaiseAccepted(Peer());
+
+            Assert.Contains($"AnswerCall:False:{carl.ConnectionId}", signaling.Calls);
+            Assert.Equal(CallPhase.InCall, session.Phase);
+            Assert.Contains(PeerId, session.Partners.Select(p => p.ConnectionId));
+        }
+    }
+
+    [Fact]
     public async Task OnCallAccepted_AsCaller_EntersCallAndCreatesImpolitePeer()
     {
         var (session, media, signaling, _) = CreateSession();
