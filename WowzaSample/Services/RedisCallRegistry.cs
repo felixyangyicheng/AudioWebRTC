@@ -27,7 +27,7 @@ namespace WowzaSample.Services;
     /// idx:rooms              SET room names                     — B8 room budget (self-pruned)
     /// </code>
 /// </summary>
-public sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisposable
+internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisposable
 {
     // Leave a call: prune member keys/index; return {peers, started, destroyed} (CDR).
     // KEYS: c:{me}, idx:calls ; ARGV: ttl, meId, callPrefix

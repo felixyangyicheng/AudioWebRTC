@@ -4,7 +4,7 @@ using Microsoft.Extensions.Logging;
 namespace WowzaSample.Services;
 
 /// <summary>Backend state (e.g. Redis) is unreachable after retries.</summary>
-public sealed class CallStateUnavailableException : Exception
+internal sealed class CallStateUnavailableException : Exception
 {
     public CallStateUnavailableException(Exception inner)
         : base("Call-state backend is temporarily unavailable.", inner)
@@ -21,7 +21,7 @@ public sealed class CallStateUnavailableException : Exception
 /// <remarks>FIX: DI disposes THIS decorator (it is the registered
 /// <see cref="ICallRegistry"/>), so it must forward disposal to the inner
 /// store — RedisCallRegistry's multiplexer shutdown used to never run.</remarks>
-public sealed class ResilientCallRegistry : ICallRegistry, IAsyncDisposable
+internal sealed class ResilientCallRegistry : ICallRegistry, IAsyncDisposable
 {
     private const int MaxAttempts = 3;
 

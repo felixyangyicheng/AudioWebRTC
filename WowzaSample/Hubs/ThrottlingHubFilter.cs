@@ -19,7 +19,7 @@ namespace WowzaSample.Hubs;
 /// invocation is attributable to one connection.</item>
 /// </list>
 /// </summary>
-public sealed class ThrottlingHubFilter : IHubFilter
+internal sealed class ThrottlingHubFilter : IHubFilter
 {
     private readonly ILogger<ThrottlingHubFilter> _logger;
     private readonly double _perSecond;

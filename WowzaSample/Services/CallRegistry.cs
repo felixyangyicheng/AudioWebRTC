@@ -17,7 +17,7 @@ namespace WowzaSample.Services;
 /// lookup and teardown O(1); only the offer list is scanned linearly (it is
 /// bounded by pending invitations and tiny in practice).
 /// </summary>
-public sealed class CallRegistry : ICallRegistry
+internal sealed class CallRegistry : ICallRegistry
 {
     private readonly Lock _gate = new();
     private readonly Dictionary<string, User> _users = new();   // key: ConnectionId

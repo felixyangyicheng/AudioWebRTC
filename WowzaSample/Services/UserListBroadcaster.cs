@@ -27,7 +27,7 @@ public interface IUserListBroadcaster
 /// broadcast here — it is the per-joiner full sync sent by
 /// <see cref="Hubs.WebRTCHub.Join"/>.
 /// </summary>
-public sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
+internal sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
 {
     private const int CoalesceWindowMs = 100;
 

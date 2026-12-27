@@ -36,7 +36,7 @@ public interface ICdrWriter
 /// Schema auto-creates on first use; queries are parameterized and synchronous
 /// (call teardown is a rare, tiny write).
 /// </summary>
-public static class CdrService
+internal static class CdrService
 {
     public static ICdrWriter Create(string? sqlitePath, string? contentRoot, ILogger logger)
         => Create(sqlitePath, contentRoot, logger, postgresConnectionString: null);
@@ -81,7 +81,7 @@ public static class CdrService
     }
 }
 
-public sealed class NullCdrWriter : ICdrWriter
+internal sealed class NullCdrWriter : ICdrWriter
 {
     public static readonly NullCdrWriter Instance = new();
 
@@ -250,7 +250,7 @@ internal sealed class SqliteCdrWriter : ICdrWriter, IDisposable
 /// stored as timestamptz, participants as jsonb. Schema auto-creates; writes
 /// are async and never allowed to fault signaling (failures log + swallow).
 /// </summary>
-public sealed class PostgresCdrWriter : ICdrWriter, IAsyncDisposable
+internal sealed class PostgresCdrWriter : ICdrWriter, IAsyncDisposable
 {
     private readonly Npgsql.NpgsqlDataSource _dataSource;
     private readonly string _table;

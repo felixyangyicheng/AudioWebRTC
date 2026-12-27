@@ -7,9 +7,10 @@ namespace WowzaSample.Services;
 /// N11: TURN REST API (RFC 9304 aezt-style) ephemeral credentials. When
 /// <c>Turn:ApiKey</c> is configured the browser fetches short-lived creds from
 /// /api/turn-credentials instead of receiving a long-lived shared password in
-/// the page HTML (S1's completion).
+/// the page HTML (S1's completion). D23: internal; tests reach it via
+/// InternalsVisibleTo.
 /// </summary>
-public static class TurnCredentialService
+internal static class TurnCredentialService
 {
     /// <summary>HMAC secret shared with the TURN server (coturn use-auth-secret).</summary>
     public static bool Enabled(string? apiKey) => !string.IsNullOrWhiteSpace(apiKey);

@@ -8,6 +8,13 @@
     <UserSecretsId>8d63776b-audio-webrtc-wowzasample</UserSecretsId>
   </PropertyGroup>
 
+  <!-- D23: registry / CDR / throttle implementations are internal to the app
+       (only the I* contracts are public API); the test project reaches them
+       through this. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="WowzaSample.Tests" />
+  </ItemGroup>
+
   <ItemGroup>
     <ProjectReference Include="..\WowzaSample.Client\WowzaSample.Client.csproj" />
     <ProjectReference Include="..\WowzaSample.Shared\WowzaSample.Shared.csproj" />
