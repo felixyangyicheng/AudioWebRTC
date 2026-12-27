@@ -14,6 +14,11 @@
          dotnet.native.wasm payload's interpretation overhead and improves
          first-call responsiveness at the cost of longer publish times. -->
     <RunAOTCompilation Condition="'$(Configuration)' == 'Release'">true</RunAOTCompilation>
+    <!-- C19: the client renders ONLY invariant-culture content (mm:ss timers,
+         HH:mm timestamps, invariant quality numbers) — dropping the ICU
+         package shrinks the WASM payload (several MB uncompressed pre-
+         compression); verified by the browser E2E suite. -->
+    <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
 
   <ItemGroup>
