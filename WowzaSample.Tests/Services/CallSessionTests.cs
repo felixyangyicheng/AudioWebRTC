@@ -593,6 +593,27 @@ public class CallSessionTests
     }
 
     [Fact]
+    public async Task ChatTranscript_IsCappedAtMaxLines()
+    {
+        var (session, _, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            for (var i = 1; i <= 520; i++)
+            {
+                await session.SendChatAsync("m" + i);
+            }
+
+            Assert.Equal(500, session.Chat.Count); // A7: bounded transcript
+            Assert.Equal("m520", session.Chat[^1].Text);
+            Assert.Equal("m21", session.Chat[0].Text); // oldest dropped first
+        }
+    }
+
+    [Fact]
     public async Task SendChat_WhenNoLegAccepts_WarnsWithoutEchoing()
     {
         var (session, media, signaling, toasts) = CreateSession();

@@ -492,8 +492,13 @@ export function sendChat(partnerId, text) {
         return true;
     }
     if (ch && ch.readyState === "connecting") {
-        // Queue: flushed by onopen.
+        // Queue: flushed by onopen. A7: bounded — if the channel never opens,
+        // the oldest queued lines are dropped instead of growing forever.
         const queue = state.chatQueue[partnerId] || (state.chatQueue[partnerId] = []);
+        if (queue.length >= 50) {
+            console.warn("WebRTC: chat queue full for " + partnerId + ", dropping oldest");
+            queue.shift();
+        }
         queue.push(text);
         return true;
     }

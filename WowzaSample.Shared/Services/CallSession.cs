@@ -421,7 +421,7 @@ public sealed class CallSession : IAsyncDisposable
     {
         var name = Partners.FirstOrDefault(p => p.ConnectionId == partnerId)?.Username ?? partnerId;
         var line = new ChatLine(partnerId, name, text, DateTime.UtcNow);
-        Chat = [.. Chat, line];
+        AppendChat(line);
         Notify();
         ChatReceived?.Invoke(line);
         return Task.CompletedTask;
@@ -459,8 +459,20 @@ public sealed class CallSession : IAsyncDisposable
             return;
         }
 
-        Chat = [.. Chat, new ChatLine(MyConnectionId ?? "", _signaling.MyUsername ?? "me", trimmed, DateTime.UtcNow)];
+        AppendChat(new ChatLine(MyConnectionId ?? "", _signaling.MyUsername ?? "me", trimmed, DateTime.UtcNow));
         Notify();
+    }
+
+    // A7: bound the in-call transcript — an unbounded spread copy grew O(n)
+    // per line in long conferences. Newest MaxChatLines survive; the durable
+    // browser archive keeps its own 200-line cap (Home).
+    private const int MaxChatLines = 500;
+
+    private void AppendChat(ChatLine line)
+    {
+        Chat = Chat.Count >= MaxChatLines
+            ? [.. Chat.Skip(Chat.Count - MaxChatLines + 1), line]
+            : [.. Chat, line];
     }
 
     private async Task OnIncomingCallAsync(User caller)
