@@ -23,7 +23,42 @@ const state = {
     lastStats: {},
     // Lines sent before the channel reaches "open" are queued and flushed.
     chatQueue: {},
+    // FIX (R1 analogue): remote tracks can land BEFORE Blazor renders the
+    // partner's <audio>/<video data-partner> lane — the old ontrack silently
+    // dropped the stream in that race (mesh join: callJoined → render → track).
+    // Stranded { stream, kind } entries are flushed by a MutationObserver the
+    // moment their lane appears in the DOM.
+    pendingTracks: {},
 };
+
+let trackObserver = null;
+
+/** Attach a stranded remote stream if its lane now exists; true when flushed. */
+function tryAttachPending(partnerId) {
+    const entry = state.pendingTracks[partnerId];
+    if (!entry) return false;
+    const el = document.querySelector(
+        (entry.kind === "video" ? "video" : "audio") + '[data-partner="' + partnerId + '"]');
+    if (!el) return false;
+    el.srcObject = entry.stream;
+    if (el.play) { el.play().catch(() => { /* autoplay policies */ }); }
+    if (entry.kind === "video") { el.style.display = "block"; }
+    delete state.pendingTracks[partnerId];
+    if (Object.keys(state.pendingTracks).length === 0 && trackObserver) {
+        trackObserver.disconnect();
+        trackObserver = null;
+    }
+    console.log("WebRTC: attached deferred " + entry.kind + " stream for " + partnerId);
+    return true;
+}
+
+function watchForLanes() {
+    if (trackObserver || typeof MutationObserver === "undefined") return;
+    trackObserver = new MutationObserver(() => {
+        Object.keys(state.pendingTracks).forEach(tryAttachPending);
+    });
+    trackObserver.observe(document.body, { childList: true, subtree: true });
+}
 
 // N7: chat transcript persistence (browser localStorage, keyed by display name).
 // The hub never sees chat payloads (P2P), so the browser is the archive.
@@ -418,15 +453,15 @@ export async function createPeerConnection(partnerId, polite) {
         console.log("WebRTC: Remote track received");
         const stream = evt.streams[0];
         const kind = evt.track ? evt.track.kind : "audio";
+        if (!stream) return;
         // M2 mesh: each partner has its own lane; N10 adds a video lane.
-        const el = document.querySelector(
-            (kind === "video" ? "video" : "audio") + '[data-partner="' + partnerId + '"]');
-        if (el) {
-            el.srcObject = stream;
-            if (el.play) { el.play().catch(() => { /* autoplay policies */ }); }
-            // N10: reveal the video lane only when a video track actually lands.
-            if (kind === "video") { el.style.display = "block"; }
+        // Try now; if Blazor has not rendered the lane yet, queue + observe.
+        state.pendingTracks[partnerId] = { stream, kind };
+        if (tryAttachPending(partnerId)) {
             console.log("WebRTC: Attached remote " + kind + " stream for " + partnerId);
+        } else {
+            watchForLanes();
+            console.log("WebRTC: no lane for " + partnerId + " yet, deferring " + kind + " stream");
         }
     };
 
@@ -726,6 +761,11 @@ export function closeConnection(partnerId) {
     delete state.pendingCandidates[partnerId];
     delete state.channels[partnerId];
     delete state.lastStats[partnerId];
+    delete state.pendingTracks[partnerId];
+    if (Object.keys(state.pendingTracks).length === 0 && trackObserver) {
+        trackObserver.disconnect();
+        trackObserver = null;
+    }
 
     const audio = document.querySelector('audio[data-partner="' + partnerId + '"]');
     if (audio) {
