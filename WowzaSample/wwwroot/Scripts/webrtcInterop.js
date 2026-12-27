@@ -183,7 +183,13 @@ function makeRemarkable(pc, partnerId, polite) {
         // the chat DataChannel, so the first SDP carries audio + application
         // m-lines together. The polite side answers and never re-offers,
         // which removes glare AND m-line reordering races entirely.
-        if (polite) return;
+        // FIX (A6): with ONE exception — after an N5 restartIce() that THIS
+        // side detected (ICE failure can be one-sided), the polite peer must
+        // be allowed its re-offer, or the restart marks the pc dirty and
+        // nothing ever negotiates again. If the impolite side restarts too,
+        // the collision is resolved by the normal polite-rollback path.
+        if (polite && !pc._mayReoffer) return;
+        pc._mayReoffer = false; // one budget per restart
         try {
             await setLocalAndRelay(pc, partnerId);
         } catch (e) {
@@ -226,6 +232,7 @@ function makeRemarkable(pc, partnerId, polite) {
         if (pc.connectionState === "failed") {
             if (!pc._iceRetried && pc.signalingState !== "closed") {
                 pc._iceRetried = true;
+                pc._mayReoffer = true; // A6: let onnegotiationneeded through once
                 console.warn("WebRTC: connection failed for " + partnerId + " — restarting ICE once");
                 try {
                     pc.restartIce();
