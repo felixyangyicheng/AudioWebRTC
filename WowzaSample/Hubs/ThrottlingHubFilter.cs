@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Microsoft.AspNetCore.SignalR;
 
 namespace WowzaSample.Hubs;
@@ -39,7 +40,11 @@ public sealed class ThrottlingHubFilter : IHubFilter
     {
         var connectionId = invocationContext.Context.ConnectionId;
 
-        if (!TryAcquire(connectionId))
+        // FIX: dropping a candidate or a Touch degrades gracefully (ICE restart,
+        // TTL headroom), but a DROPPED SDP offer/answer deadlocks that mesh leg
+        // forever — nothing ever retransmits it under perfect negotiation.
+        // Over-budget SDP frames are therefore rescued and still relayed.
+        if (!TryAcquire(connectionId) && !IsSdpSignal(invocationContext))
         {
             return null; // dropped: do NOT invoke the hub method
         }
@@ -91,6 +96,33 @@ public sealed class ThrottlingHubFilter : IHubFilter
 
             bucket.Tokens -= 1;
             return true;
+        }
+    }
+
+    /// <summary>True when the throttled invocation is a SendSignal carrying an
+    /// SDP frame ({"type":…,"sdp":…}) rather than an ICE candidate.</summary>
+    private static bool IsSdpSignal(HubInvocationContext ctx)
+    {
+        if (ctx.HubMethodName != nameof(WebRTCHub.SendSignal))
+        {
+            return false;
+        }
+
+        if (ctx.HubMethodArguments is not { Count: >= 1 } || ctx.HubMethodArguments[0] is not string signal)
+        {
+            return false;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(signal);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("type", out _)
+                && doc.RootElement.TryGetProperty("sdp", out _);
+        }
+        catch (JsonException)
+        {
+            return false; // not JSON at all — treat as droppable
         }
     }
 

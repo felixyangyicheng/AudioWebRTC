@@ -47,6 +47,15 @@ public class ThrottlingHubFilterTests
             typeof(WebRTCHub).GetMethod(nameof(WebRTCHub.Touch))!,
             []);
 
+    /// <summary>A SendSignal invocation carrying the given wire frame.</summary>
+    private static HubInvocationContext SignalCtx(string signal, string connectionId = "c-1")
+        => new(
+            Caller(connectionId),
+            new ServiceCollection().BuildServiceProvider(),
+            HubInstance(),
+            typeof(WebRTCHub).GetMethod(nameof(WebRTCHub.SendSignal))!,
+            [signal, "conn-target"]);
+
     private static HubLifetimeContext Lifetime(string connectionId)
         => new(Caller(connectionId), new ServiceCollection().BuildServiceProvider(), HubInstance());
 
@@ -116,5 +125,26 @@ public class ThrottlingHubFilterTests
             static (_, _) => Task.CompletedTask);
 
         Assert.True(await InvokeAsync(f, a));    // fresh bucket after reconnect
+    }
+
+    [Fact]
+    public async Task OverBudget_SdpSignalsAreRescuedWhileCandidatesDrop()
+    {
+        var f = CreateFilter(perSecond: 1, burst: 2);
+        await f.OnConnectedAsync(Lifetime("c-1"), _ => Task.CompletedTask);
+
+        // Exhaust the bucket with plain candidates.
+        var candidate = """{"candidate":{"candidate":"candidate:1 1 udp 1 127.0.0.1 9 typ host"}}""";
+        Assert.True(await InvokeAsync(f, SignalCtx(candidate)));
+        Assert.True(await InvokeAsync(f, SignalCtx(candidate)));
+        Assert.False(await InvokeAsync(f, SignalCtx(candidate))); // over budget: dropped
+
+        // An SDP offer/answer over the same exhausted bucket still gets relayed.
+        Assert.True(await InvokeAsync(f, SignalCtx("""{"type":"offer","sdp":"v=0"}""")));
+        Assert.True(await InvokeAsync(f, SignalCtx("""{"type":"answer","sdp":"v=0"}""")));
+
+        // Non-JSON garbage is not rescued; Touch stays droppable.
+        Assert.False(await InvokeAsync(f, SignalCtx("not-json")));
+        Assert.False(await InvokeAsync(f, Ctx()));
     }
 }
