@@ -602,7 +602,7 @@ public class CallSessionTests
             await session.CallAsync(Peer());
             await signaling.RaiseAccepted(Peer());
 
-            await signaling.RaiseChat(PeerId, "\u001Etyping");
+            await media.RaiseChat(PeerId, "\u001Etyping"); // chat rides the media bridge
 
             Assert.Equal("Bob", session.TypingPartner); // #12
             Assert.Empty(session.Chat);                 // control never persists

@@ -80,7 +80,7 @@ public class ThrottlingHubFilterTests
     /// public concrete — provide our own for the fake hub context.</summary>
     private sealed class TestHttpContextFeature : Microsoft.AspNetCore.Http.Connections.Features.IHttpContextFeature
     {
-        public Microsoft.AspNetCore.Http.HttpContext HttpContext { get; set; } = new DefaultHttpContext();
+        public Microsoft.AspNetCore.Http.HttpContext? HttpContext { get; set; } = new DefaultHttpContext();
     }
 
     [Fact]
