@@ -41,3 +41,56 @@ input[type='text'] {
     padding: 10px !important;
     height: auto !important;
 }
+
+/* R4 dark mode: one global palette override (loads after site-bootstrap.css,
+   so these win inside the media query). Component-scoped files carry their own
+   matching tweaks. No toggle — the UA preference IS the switch. */
+@media (prefers-color-scheme: dark) {
+    body {
+        color: #d5dbe2;
+        background-color: #1e242b;
+    }
+
+    a { color: #6ea8d8; }
+    a:hover, a:focus { color: #90c0e8; }
+
+    .text-muted { color: #98a4b0; }
+
+    .well {
+        background-color: #262d36;
+        border-color: #39424d;
+    }
+
+    hr { border-color: #39424d; }
+
+    .form-control,
+    input[type="text"],
+    input[type="password"] {
+        color: #dfe5ea;
+        background-color: #2b333c;
+        border-color: #3c4650;
+    }
+
+    .form-control::placeholder { color: #8b96a3; }
+
+    .btn-default {
+        color: #d5dbe2;
+        background-color: #2f3944;
+        border-color: #46515d;
+    }
+
+    .modal-content {
+        color: #d5dbe2;
+        background-color: #262d36;
+        border-color: #39424d;
+    }
+
+    .modal-header,
+    .modal-footer { border-color: #39424d; }
+
+    .badge.badge-secondary {
+        color: #d5dbe2;
+        background-color: #46515d;
+    }
+}
+

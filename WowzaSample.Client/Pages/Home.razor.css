@@ -141,3 +141,26 @@
     0%, 100% { opacity: 1; }
     50% { opacity: 0.3; }
 }
+
+/* R4 dark mode (mirrors the global palette in Site.css; appended LAST so the
+   equal-specificity overrides always win). */
+@media (prefers-color-scheme: dark) {
+    .connection-bar.connected { background: #233427; color: #7cc98b; }
+    .connection-bar.reconnecting { background: #38331f; color: #d9b64c; }
+    .connection-bar.disconnected { background: #3a2626; color: #d98078; }
+    .connection-bar.initializing { background: #21323e; color: #66a9cd; }
+
+    .user-item { border-bottom-color: #39424d; }
+    .user-item.me { background: #2a323b; }
+    .user-item-btn:hover:not(:disabled) { background-color: #2c343e; }
+
+    .spinner { border-color: #4a5561; border-top-color: #4aa3df; }
+
+    .quality-row { color: #9aa7b3; }
+    .typing-hint { color: #8b96a3; }
+    .level-bar { background: #3a4048; }
+
+    .chat-message { border-bottom-color: #39424d; }
+    .chat-message.mine .chat-body { color: #7fb0d0; }
+    .chat-time { color: #7d8894; }
+}
