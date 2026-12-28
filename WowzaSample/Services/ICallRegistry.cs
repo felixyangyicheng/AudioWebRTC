@@ -61,6 +61,13 @@ public interface ICallRegistry
     /// in-process registry.</summary>
     ValueTask TouchAsync(string connectionId);
 
+    /// <summary>Round-3 (#1/#2): one-shot validation for SendSignal relays —
+    /// both connections must be live and share an ACTIVE call. Distributed
+    /// stores additionally renew their TTLs here, but at most once per 30 s
+    /// (a trickle-candidate storm must not pay a full touch round every time).
+    /// Returns a WIRE COPY of the sender, or null when the frame must be dropped.</summary>
+    ValueTask<User?> RelayCheckAsync(string senderConnectionId, string targetConnectionId);
+
     // Inspection helpers (tests / diagnostics).
     ValueTask<List<User>> SnapshotUsersAsync();
 

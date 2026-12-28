@@ -422,6 +422,57 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
         return callA.Users.Exists(u => u.ConnectionId == connectionIdB);
     }
 
+    // Round-3 #1/#2: SendSignal hot path — ONE script validates both presences,
+    // same-call membership, and (every 30 s via the "touch:" NX key) renews
+    // whole-call member TTLs + outgoing-offer TTLs. Previously a single relayed
+    // ICE candidate cost 5-6 Redis round-trips (Touch x2 + Find x2 + AreInSameCall x2).
+    // KEYS: u:{sender}, u:{target}, c:{sender}, touch:{sender}
+    // ARGV: targetId, ttl, callPrefix, userPrefix, offerPrefix, senderId, ofrKey
+    private const string RelayCheckLua = """
+        local ua = redis.call('GET', KEYS[1])
+        if not ua then return nil end
+            if redis.call('EXISTS', KEYS[2]) == 0 then return nil end
+            local ca = redis.call('GET', KEYS[3])
+            if not ca then return nil end
+            local call = cjson.decode(ca)
+            local same = false
+            for _, u in ipairs(call.users) do
+                if u.ConnectionId == ARGV[1] then
+                    same = true
+                    break
+                end
+            end
+            if not same then return nil end
+        if redis.call('SET', KEYS[4], '1', 'EX', 30, 'NX') then
+            for _, u in ipairs(call.users) do
+                redis.call('EXPIRE', ARGV[3] .. u.ConnectionId, ARGV[2])
+                redis.call('EXPIRE', ARGV[4] .. u.ConnectionId, ARGV[2])
+            end
+            for _, cb in ipairs(redis.call('SMEMBERS', ARGV[7])) do
+                redis.call('EXPIRE', ARGV[5] .. ARGV[6] .. '|' .. cb, ARGV[2])
+            end
+        end
+        return ua
+        """;
+
+    public async ValueTask<User?> RelayCheckAsync(string senderConnectionId, string targetConnectionId)
+    {
+        var result = await _db.ScriptEvaluateAsync(
+            RelayCheckLua,
+            [UserKey(senderConnectionId), UserKey(targetConnectionId), CallKey(senderConnectionId),
+                (RedisKey)(_p + "touch:" + senderConnectionId)],
+            [targetConnectionId, (int)_presenceTtl.TotalSeconds, _p + "c:", _p + "u:", _p + "o:",
+                senderConnectionId, _p + "ofr:" + senderConnectionId]).ConfigureAwait(false);
+
+        if (result.IsNull)
+        {
+            return null;
+        }
+
+        // Copy on the way out — never hand the live wire object downstream.
+        return Deserialize<User>((string)result!).ToWire();
+    }
+
     public async ValueTask<bool> TryAddOfferAsync(User caller, User callee)
     {
         var result = await _db.ScriptEvaluateAsync(

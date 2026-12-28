@@ -282,6 +282,32 @@ public abstract class CallRegistryBehaviorTests
     }
 
     [Fact]
+    public async Task RelayCheck_OnlyWithinALiveSharedCall()
+    {
+        var r = await CreateAsync();
+        if (r is null) return;
+        try
+        {
+            Assert.True(await r.TryAddUserAsync(U("Alice", "a")));
+            Assert.True(await r.TryAddUserAsync(U("Bob", "b")));
+            Assert.True(await r.TryAddUserAsync(U("Zoe", "z")));
+
+            // No call yet — relay must not flow.
+            Assert.Null(await r.RelayCheckAsync("a", "b"));
+
+            Assert.True(await r.TryStartCallAsync(U("Alice", "a"), U("Bob", "b")));
+            var sender = await r.RelayCheckAsync("a", "b");
+            Assert.NotNull(sender);
+            Assert.Equal("Alice", sender!.Username);
+
+            Assert.Null(await r.RelayCheckAsync("a", "z"));    // no shared call
+            Assert.Null(await r.RelayCheckAsync("gone", "b")); // sender left
+            Assert.Null(await r.RelayCheckAsync("a", "gone")); // target gone
+        }
+        finally { await CleanupAsync(r); }
+    }
+
+    [Fact]
     public async Task JoinCall_RejectsWhenConferenceIsFull()
     {
         var r = await CreateWithCallCapAsync(3);

@@ -125,6 +125,28 @@ internal sealed class CallRegistry : ICallRegistry
         }
     }
 
+    /// <summary>Round-3 #1: one lock pass validates presence + same-call and
+    /// hands out a wire copy (TTL touch is a no-op in-process).</summary>
+    public User? RelayCheck(string senderId, string targetId)
+    {
+        lock (_gate)
+        {
+            if (!_users.TryGetValue(senderId, out var sender) || !_users.ContainsKey(targetId))
+            {
+                return null;
+            }
+
+            if (!_callIndex.TryGetValue(senderId, out var callA)
+                || !_callIndex.TryGetValue(targetId, out var callB)
+                || !ReferenceEquals(callA, callB))
+            {
+                return null;
+            }
+
+            return sender.ToWire();
+        }
+    }
+
     public void AddOffer(User caller, User callee) => TryAddOffer(caller, callee);
 
     public bool TryAddOffer(User caller, User callee)
@@ -293,6 +315,7 @@ internal sealed class CallRegistry : ICallRegistry
     ValueTask<List<User>> ICallRegistry.GetUserListSnapshotAsync(string? room) => new(GetUserListSnapshot(room));
     ValueTask<bool> ICallRegistry.IsInCallAsync(string connectionId) => new(IsInCall(connectionId));
     ValueTask<bool> ICallRegistry.AreInSameCallAsync(string connectionIdA, string connectionIdB) => new(AreInSameCall(connectionIdA, connectionIdB));
+    ValueTask<User?> ICallRegistry.RelayCheckAsync(string senderConnectionId, string targetConnectionId) => new(RelayCheck(senderConnectionId, targetConnectionId));
     ValueTask<bool> ICallRegistry.TryAddOfferAsync(User caller, User callee) => new(TryAddOffer(caller, callee));
     ValueTask<int> ICallRegistry.RemoveOfferAsync(string callerId, string calleeId) => new(RemoveOffer(callerId, calleeId));
     ValueTask<int> ICallRegistry.RemoveOffersByCallerAsync(string callerId) => new(RemoveOffersByCaller(callerId));

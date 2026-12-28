@@ -404,23 +404,16 @@ namespace WowzaSample.Hubs
 
         private async Task SendSignalCore(string signal, string targetConnectionId)
         {
-            // C1: our own presence/call/offers TTLs ride along with activity.
-            await _registry.TouchAsync(Context.ConnectionId);
-
-            var callingUser = await _registry.FindUserAsync(Context.ConnectionId);
-            var targetUser = await _registry.FindUserAsync(targetConnectionId);
-
-            // Make sure both users are valid
-            if (callingUser == null || targetUser == null)
-            {
-                return;
-            }
-
-            // Signal relay is only allowed between two users that share an active call
-            if (await _registry.AreInSameCallAsync(callingUser.ConnectionId, targetUser.ConnectionId))
+            // Round-3 #1/#2: ONE validated atomic check replaces the former
+            // Touch + 2x FindUser + AreInSameCall (5-6 store round-trips per
+            // trickle candidate in Redis mode; the TTL touch inside runs at
+            // most once per 30 s). Null = a peer left or no shared call —
+            // the frame is dropped exactly like the old branch chain did.
+            var sender = await _registry.RelayCheckAsync(Context.ConnectionId, targetConnectionId);
+            if (sender is not null)
             {
                 // These folks are in a call together, let's let em talk WebRTC
-                await Clients.Client(targetConnectionId).receiveSignal(callingUser.ToWire(), signal);
+                await Clients.Client(targetConnectionId).receiveSignal(sender, signal);
             }
         }
 

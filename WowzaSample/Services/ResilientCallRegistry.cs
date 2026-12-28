@@ -98,6 +98,8 @@ internal sealed class ResilientCallRegistry : ICallRegistry, IAsyncDisposable
         => InvokeAsync(nameof(IsInCallAsync), () => _inner.IsInCallAsync(connectionId));
     public ValueTask<bool> AreInSameCallAsync(string a, string b)
         => InvokeAsync(nameof(AreInSameCallAsync), () => _inner.AreInSameCallAsync(a, b));
+    public ValueTask<User?> RelayCheckAsync(string senderConnectionId, string targetConnectionId)
+        => InvokeAsync(nameof(RelayCheckAsync), () => _inner.RelayCheckAsync(senderConnectionId, targetConnectionId));
     public ValueTask<bool> TryAddOfferAsync(User caller, User callee)
         => InvokeAsync(nameof(TryAddOfferAsync), () => _inner.TryAddOfferAsync(caller, callee));
     public ValueTask<int> RemoveOfferAsync(string callerId, string calleeId)
