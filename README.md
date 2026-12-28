@@ -72,7 +72,7 @@ AudioWebRTC/
 │   ├── Hubs/WebRTCHub.cs            # SignalR signaling hub
 │   ├── Services/                    # CallRegistry / RedisCallRegistry / UserListBroadcaster
 │   └── wwwroot/Scripts/             # signalingBridge.js + webrtcInterop.js (ES modules)
-├── WowzaSample.Tests/               # xUnit + Moq + bUnit (168 unit/component tests)
+├── WowzaSample.Tests/               # xUnit + Moq + bUnit (177 unit/component tests)
 ├── WowzaSample.Tests.Integration/   # WebApplicationFactory pipeline tests (no browser)
 └── WowzaSample.Tests.E2E/           # Playwright browser flows (opt-in, E2E_ENABLED=1)
 ```
@@ -131,6 +131,11 @@ runs the browser flows against the DISTRIBUTED registry.
 - **Toast notifications** — non-blocking success/warning/error messages
 - **Auto-reconnect** — SignalR client reconnects on connection loss with user feedback
 - **TURN/STUN** — configurable ICE servers via `window.appConfig` in `App.razor`
+- **E2EE chat (R4)** — per-leg ECDH P-256 + HKDF + AES-GCM inside the DataChannel (unauthenticated demo-grade), 🔒 shown once engaged
+- **i18n (R4)** — client UI ships en + zh (Ui:Language / Accept-Language); hub reason strings stay English
+- **Dark mode (R4)** — full palette via `prefers-color-scheme`, no toggle needed
+- **Origin isolation (R4)** — COOP/COEP/CORP locked to same-origin (crossOriginIsolated WASM)
+- **Audio meters, typing hints, M/H shortcuts, leave-lobby, PWA offline shell, per-call quality summaries in the CDR** — see CHANGELOG
 
 ## Configuration
 
@@ -184,5 +189,5 @@ to `None` (Secure is then forced) and list the frontend origin in `Cors:AllowedO
 | Framework | ASP.NET Core 11.0.1 (GA) |
 | UI | Blazor Web App — static shell + interactive WebAssembly page (P16) |
 | Real-time | SignalR (signaling) + WebRTC (media) |
-| Testing | xUnit 2.9 + Moq 4.20 + bUnit 1.40 + WebApplicationFactory + Playwright E2E (168 unit/component + 7 integration + 7 browser flows) |
+| Testing | xUnit 2.9 + Moq 4.20 + bUnit 1.40 + WebApplicationFactory + Playwright E2E (177 unit/component + 7 integration + 7 browser flows) |
 | Browser APIs | getUserMedia, RTCPeerConnection, Web Audio API |

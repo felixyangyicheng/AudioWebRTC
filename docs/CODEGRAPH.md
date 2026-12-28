@@ -341,7 +341,7 @@ SDP 协商现遵循 **perfect negotiation**：bridge 在 `onnegotiationneeded` �
 | F13 | 浏览器 SignalR UMD 3.1.31 → **11.0.0**（msgpack5.min.js 删除，协议 bundle 自带解析器）；真实浏览器 E2E 验证 |
 | F14 | 死代码清除：桥 `createOffer/createAnswer/chatReady/isMuted/whipActive/isSharing` 导出、`state.initiating`；C# `IsMutedAsync/WhipActiveAsync/IsSharingAsync`（`OnWhipStopped` 事件取代状态轮询）|
 
-当前测试基线：**168** unit/component（xUnit+Moq+bUnit）+ **7** 集成（C13/G11 WebApplicationFactory，无浏览器）+ **7** 浏览器 E2E（真实 Chromium：1:1 全流程、三人 mesh、N9 房间隔离、N7 历史 reload、#16 预填/房间 datalist + 离开大厅重进、#19 TURN REST（CI turn-rest 腿）、#20 通话中服务端重启恢复）。本地一键全腿：`docker compose up -d`（#21）。
+当前测试基线：**177** unit/component（xUnit+Moq+bUnit）+ **7** 集成（C13/G11 WebApplicationFactory，无浏览器）+ **7** 浏览器 E2E（真实 Chromium：1:1 全流程、三人 mesh、N9 房间隔离、N7 历史 reload、#16 预填/房间 datalist + 离开大厅重进、#19 TURN REST（CI turn-rest 腿）、#20 通话中服务端重启恢复）。本地一键全腿：`docker compose up -d`（#21）。
 
 ## 16. 第三轮：热路径 + 产品化（R 系列，2026-12-28）
 
@@ -365,6 +365,16 @@ SDP 协商现遵循 **perfect negotiation**：bridge 在 `onnegotiationneeded` �
 | R16(#18-#20) | E2E +3：离开大厅重进（E26 真实浏览器回归）、turn-rest CI 腿（凭据形状断言）、通话中杀进程重启 → 重新登录全流程恢复（DP 键轮换致旧 cookie 失效路径）|
 | R17(#21/#23-#25) | docker-compose（redis+postgres）、CI cache/concurrency/timeout、运维 README（readiness/counters/日志）、CHANGELOG.md |
 | R18(#26) | CallSession 拆分：TimeoutGuard（双闹钟）+ QualityMonitor（5 s 轮询循环）——行为不变、168 测全绿 |
+
+## 17. 第四轮：剩余候选清零（R4 系列，2026-12-28 下午）
+
+| # | 项 → 处置 |
+|---|---|
+| R4-COOP/COEP | 全响应 COOP same-origin + COEP require-corp + CORP same-origin（资产全同源/data:，零成本获得窗口隔离与 crossOriginIsolated WASM）；集成测试钉三头 |
+| R4-dark | 暗色模式：`color-scheme` meta + Site.css 全局调色板 + Home 作用域 media（追加在文件末尾保证覆盖顺序）；UA 驱动无开关 |
+| R4-i18n | Shared `UiText` 代码词典（en+zh ≈65 键 + 格式化 + 键兜底 + Normalize 解析），客户端全部硬编码文案接入（Home/对话框/toast/session 状态与提示）；语言经 appConfig.lang 一次性下发（Ui:Language → Accept-Language），默认 en 保测试选择器稳定；hub 下行 reason 文案仍服务端英文（已文档化）；+8 单测（177 绿）|
+| R4-E2EE | 聊天端到端加密（WebCrypto）：chat 通道上双方各自 ECDH P-256 key share → HKDF-SHA256 → AES-GCM-128；帧协议 0x1F 前缀（k/ok/e），握手前明文、握手后逐帧随机 IV 加密、解密失败丢帧不花屏；桥上报 OnChatCrypto → CallSession.EncryptedPeerCount → Home 🔒（title 注明未认证 ECDH=演示级）；typing 保持 0x1E 明文；closeConnection 清理态；E2E TwoUsers 增双端 🔒 断言 |
+| 顺带 | PS 5.1 Get/Set-Content 曾把 CallSession UTF-8 em-dash 写成 mojibake（当场回滚重做）→ 仓库文本编辑统一走编码安全通道；R4 E2E 断言文本对齐 en 词典值 |
 
 ## 15. 第二轮审查修复（G 系列，2026-12-27）
 

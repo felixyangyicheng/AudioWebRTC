@@ -1,5 +1,14 @@
 # Changelog
 
+## Round 4 — R4 series (2026-12-28)
+
+Origin isolation (COOP/COEP/CORP), dark mode (prefers-color-scheme), full client i18n
+(en + zh UiText dictionary via appConfig.lang), and E2EE chat: per-leg ECDH P-256 +
+HKDF → AES-GCM negotiated ON the DataChannel (0x1F k/ok/e frame protocol, per-line
+random IV, 🔒 indicator) — found & fixed two real handshake bugs along the way
+(key share sent pre-open; ECDH key PAIR passed where privateKey expected).
+
+
 Notable milestones of the audit→fix cycles (detailed rationale lives in every
 commit body; the living architecture is [docs/CODEGRAPH.md](docs/CODEGRAPH.md)).
 
