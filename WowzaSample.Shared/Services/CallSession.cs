@@ -363,6 +363,13 @@ public sealed class CallSession : IAsyncDisposable
         _signaling.OnSignalReceived += OnSignalReceivedAsync;
         _signaling.OnReconnecting += _ => { OnTransportLost("Connection lost. Reconnecting...", TransportState.Reconnecting); return Task.CompletedTask; };
         _signaling.OnReconnected += OnReconnectedAsync;
+        // #10: honest UI while the announced restart + R4 cold-reconnect plays out.
+        _signaling.OnServerShutdown += reason =>
+        {
+            SetTransport(TransportState.Reconnecting, "Server is updating — reconnecting…");
+            _toast.ShowWarning(reason);
+            return Task.CompletedTask;
+        };
         _signaling.OnDisconnected += async _ =>
             await OnTransportLostAsync("Disconnected from signaling server.", TransportState.Disconnected);
 

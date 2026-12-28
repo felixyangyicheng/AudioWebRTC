@@ -47,4 +47,8 @@ public interface IWebRTCHub
 
     /// <summary>Relays an SDP offer/answer or ICE candidate JSON between peers.</summary>
     Task receiveSignal(User signalingUser, string signal);
+
+    /// <summary>#10: the server is going down for an update/restart — clients
+    /// keep their reconnect backoff but get an honest reason on screen.</summary>
+    Task serverShuttingDown(string reason);
 }

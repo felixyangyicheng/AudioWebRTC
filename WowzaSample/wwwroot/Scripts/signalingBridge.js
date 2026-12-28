@@ -110,6 +110,7 @@ export async function start(hubUrl, ref, username, room) {
     on("callDeclined", "OnCallDeclined");
     on("callEnded", "OnCallEnded");
     on("receiveSignal", "OnSignalReceived");
+    on("serverShuttingDown", "OnServerShutdown"); // #10
 
     // ── Connection state → .NET ──
     connection.onreconnecting((error) =>

@@ -911,6 +911,22 @@ public class CallSessionTests
     }
 
     [Fact]
+    public async Task OnServerShutdown_ShowsHonestUpdatingState()
+    {
+        var (session, _, signaling, toasts) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+
+            await signaling.RaiseServerShutdown("The server is updating — reconnecting automatically.");
+
+            Assert.Equal(TransportState.Reconnecting, session.Transport);
+            Assert.Contains(toasts, t => t.Type == ToastType.Warning && t.Text.Contains("updating"));
+            Assert.Equal(CallPhase.Idle, session.Phase);
+        }
+    }
+
+    [Fact]
     public async Task LeaveLobby_HangsUpReleasesMicAndAllowsRejoin()
     {
         var (session, media, signaling, _) = CreateSession();

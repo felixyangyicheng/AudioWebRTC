@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.AspNetCore.Http.Connections.Features;
 using System.Text.Json;
 using Microsoft.AspNetCore.SignalR;
 
@@ -67,8 +68,8 @@ internal sealed class ThrottlingHubFilter : IHubFilter
         _buckets[context.Context.ConnectionId] = new Bucket(_burst, DateTime.UtcNow);
 
         // #9: cap brand-new connections per remote IP per minute. Non-HTTP
-        // hosts (TestServer fakes without an HttpContext) skip the limiter.
-        var ip = context.Context.GetHttpContext()?.Connection.RemoteIpAddress?.ToString();
+        // hosts (fakes without an HttpContext item) skip the limiter.
+        var ip = TryResolveRemoteIp(context.Context);
         if (ip is not null)
         {
             var now = DateTime.UtcNow;
@@ -92,6 +93,23 @@ internal sealed class ThrottlingHubFilter : IHubFilter
     {
         _buckets.TryRemove(context.Context.ConnectionId, out _);
         return next(context, exception);
+    }
+
+    /// <summary>GetHttpContext() throws/NREs outside a real web host — treat
+    /// any failure as "no IP" (limiter off for that connection).</summary>
+    private static string? TryResolveRemoteIp(HubCallerContext ctx)
+    {
+        try
+        {
+            // real host: the hub context carries the request's feature (the
+            // GetHttpContext() extension reads it); feature-less fakes → null.
+            return ctx.Features.Get<IHttpContextFeature>()?.HttpContext?.Connection
+                .RemoteIpAddress?.ToString();
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     private bool TryAcquire(string connectionId)

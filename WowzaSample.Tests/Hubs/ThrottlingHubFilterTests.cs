@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.SignalR;
 using System.Net;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -65,9 +66,21 @@ public class ThrottlingHubFilterTests
     {
         var caller = new Mock<HubCallerContext>();
         caller.Setup(c => c.ConnectionId).Returns(connectionId);
-        var http = ip is null ? null : new DefaultHttpContext { Connection = { RemoteIpAddress = ip } };
-        caller.Setup(c => c.GetHttpContext()).Returns(http!);
+        if (ip is not null)
+        {
+            var features = new FeatureCollection();
+            features.Set<Microsoft.AspNetCore.Http.Connections.Features.IHttpContextFeature>(
+                new TestHttpContextFeature { HttpContext = new DefaultHttpContext { Connection = { RemoteIpAddress = ip } } });
+            caller.SetupGet(c => c.Features).Returns(features);
+        }
         return new(caller.Object, new ServiceCollection().BuildServiceProvider(), HubInstance());
+    }
+
+    /// <summary>11.0 moved IHttpContextFeature into Http.Connections without a
+    /// public concrete — provide our own for the fake hub context.</summary>
+    private sealed class TestHttpContextFeature : Microsoft.AspNetCore.Http.Connections.Features.IHttpContextFeature
+    {
+        public Microsoft.AspNetCore.Http.HttpContext HttpContext { get; set; } = new DefaultHttpContext();
     }
 
     [Fact]
@@ -77,15 +90,15 @@ public class ThrottlingHubFilterTests
 
         for (var i = 0; i < 30; i++) // default Limits:NewConnectionsPerMinutePerIp = 30
         {
-            await f.OnConnectedAsync(ConnLifetime($"c{i}", IPAddress.Loopback), static (_, _) => Task.CompletedTask);
+            await f.OnConnectedAsync(ConnLifetime($"c{i}", IPAddress.Loopback), static _ => Task.CompletedTask);
         }
 
         await Assert.ThrowsAsync<HubException>(
-            () => f.OnConnectedAsync(ConnLifetime("c31", IPAddress.Loopback), static (_, _) => Task.CompletedTask));
+            () => f.OnConnectedAsync(ConnLifetime("c31", IPAddress.Loopback), static _ => Task.CompletedTask));
 
         // another IP is unaffected; non-HTTP hosts (no HttpContext) skip the limiter
-        await f.OnConnectedAsync(ConnLifetime("d0", IPAddress.IPv6Loopback), static (_, _) => Task.CompletedTask);
-        await f.OnConnectedAsync(ConnLifetime("e0", null), static (_, _) => Task.CompletedTask);
+        await f.OnConnectedAsync(ConnLifetime("d0", IPAddress.IPv6Loopback), static _ => Task.CompletedTask);
+        await f.OnConnectedAsync(ConnLifetime("e0", null), static _ => Task.CompletedTask);
     }
 
     private static async Task<bool> InvokeAsync(ThrottlingHubFilter f, HubInvocationContext ctx)

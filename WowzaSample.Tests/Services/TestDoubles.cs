@@ -114,6 +114,7 @@ internal sealed class FakeSignaling : ISignaling
     public event Func<string, Task>? OnReconnecting;
     public event Func<string, Task>? OnReconnected;
     public event Func<string, Task>? OnDisconnected;
+    public event Func<string, Task>? OnServerShutdown;
 
     public Task StartAsync(string hubUrl, string username, string room = "Main")
     {
@@ -147,6 +148,7 @@ internal sealed class FakeSignaling : ISignaling
     public Task RaiseReconnecting() => OnReconnecting?.Invoke("") ?? Task.CompletedTask;
     public Task RaiseReconnected(string connectionId) => OnReconnected?.Invoke(connectionId) ?? Task.CompletedTask;
     public Task RaiseDisconnected(string error) => OnDisconnected?.Invoke(error) ?? Task.CompletedTask;
+    public Task RaiseServerShutdown(string reason) => OnServerShutdown?.Invoke(reason) ?? Task.CompletedTask;
 
     public ValueTask DisposeAsync() { Calls.Add("dispose-signal"); return ValueTask.CompletedTask; }
 }

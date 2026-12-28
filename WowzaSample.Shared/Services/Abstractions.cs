@@ -28,6 +28,8 @@ public interface ISignaling : IAsyncDisposable
     event Func<string, Task>? OnReconnecting;
     event Func<string, Task>? OnReconnected;
     event Func<string, Task>? OnDisconnected;
+    /// <summary>#10: server announced a graceful shutdown (reason text).</summary>
+    event Func<string, Task>? OnServerShutdown;
 
     /// <summary>N9: join a named lobby room (default Main).</summary>
     Task StartAsync(string hubUrl, string username, string room = "Main");

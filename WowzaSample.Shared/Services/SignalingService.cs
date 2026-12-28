@@ -42,6 +42,7 @@ public class SignalingService : ISignaling
     public event Func<string, Task>? OnReconnecting;
     public event Func<string, Task>? OnReconnected;
     public event Func<string, Task>? OnDisconnected;
+    public event Func<string, Task>? OnServerShutdown; // #10
 
     public SignalingService(IJSRuntime js)
     {
@@ -239,6 +240,13 @@ public class SignalingService : ISignaling
         _started = false;
         if (OnDisconnected != null)
             await OnDisconnected.Invoke(error);
+    }
+
+    [JSInvokable("OnServerShutdown")]
+    public async Task OnServerShutdownFromJS(string reason)
+    {
+        if (OnServerShutdown != null)
+            await OnServerShutdown.Invoke(reason);
     }
 
     // ── Disposal ──
