@@ -99,7 +99,9 @@
             else
             {
                 <ul class="nav nav-list">
-                    @foreach (var user in Session.Users)
+                    @* #5: MaxUsers can be 500 — rendering every row per delta
+                       costs real WASM render time; cap the DOM, keep the count. *@
+                    @foreach (var user in Session.Users.Take(VisibleUserCap))
                     {
                         var isMe = user.ConnectionId == Session.MyConnectionId;
                         <li @key="user.ConnectionId" class="user-item @(isMe ? "me" : "")">
@@ -113,6 +115,12 @@
                                     @(isMe ? "Me" : (user.InCall ? "In Call" : "Available"))
                                 </span>
                             </button>
+                        </li>
+                    }
+                    @if (Session.Users.Count > VisibleUserCap)
+                    {
+                        <li class="text-muted" style="padding:6px 10px;">
+                            +@(Session.Users.Count - VisibleUserCap) more users (dial them from a quieter room)
                         </li>
                     }
                 </ul>
@@ -217,6 +225,9 @@
     private bool _showIncomingDialog;
     private string _incomingCallerName = "";
     private string _chatText = "";
+
+    // #5: DOM cap for the lobby list (count badge still shows the true total).
+    private const int VisibleUserCap = 200;
 
     // C1: chat panel actions
     private async Task OnChatKey(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e)
