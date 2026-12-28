@@ -31,6 +31,44 @@ const state = {
 
 let trackObserver = null;
 
+// ── #11: audio levels (local mic + per remote leg) ──
+// Tap each stream through an AnalyserNode (NOT to destination — that would
+// echo) and RMS-sample it when the quality poller asks. The shared AudioContext
+// is reused (P10); it is unlocked by the getUserMedia gesture at join time.
+let micTap = null;                  // { an, data }
+const remoteTaps = {};              // partnerId -> { an, data }
+
+function makeTap(stream) {
+    try {
+        if (!stream || stream.getAudioTracks().length === 0) return null;
+        const Ctor = window.AudioContext || window.webkitAudioContext;
+        if (!Ctor) return null;
+        if (!state.audioCtx) state.audioCtx = new Ctor();
+        if (state.audioCtx.state === "suspended") state.audioCtx.resume();
+        const an = state.audioCtx.createAnalyser();
+        an.fftSize = 512;
+        state.audioCtx.createMediaStreamSource(stream).connect(an);
+        return { an, data: new Uint8Array(an.fftSize) };
+    } catch (e) {
+        return null;
+    }
+}
+
+function levelOf(tap) {
+    if (!tap) return 0;
+    try {
+        tap.an.getByteTimeDomainData(tap.data);
+        let sum = 0;
+        for (let i = 0; i < tap.data.length; i++) {
+            const v = (tap.data[i] - 128) / 128;
+            sum += v * v;
+        }
+        return Math.min(1, Math.round(100 * Math.sqrt(sum / tap.data.length)) / 100);
+    } catch (e) {
+        return 0;
+    }
+}
+
 /** Attach a stranded remote stream if its lane now exists; true when flushed. */
 function tryAttachPending(partnerId) {
     const entry = state.pendingTracks[partnerId];
@@ -41,6 +79,7 @@ function tryAttachPending(partnerId) {
     el.srcObject = entry.stream;
     if (el.play) { el.play().catch(() => { /* autoplay policies */ }); }
     if (entry.kind === "video") { el.style.display = "block"; }
+    if (entry.kind !== "video" && !remoteTaps[partnerId]) remoteTaps[partnerId] = makeTap(entry.stream);
     delete state.pendingTracks[partnerId];
     if (Object.keys(state.pendingTracks).length === 0 && trackObserver) {
         trackObserver.disconnect();
@@ -299,6 +338,7 @@ export async function getUserMedia() {
         state.localStream = stream;
         const tracks = stream.getAudioTracks();
         const label = tracks.length > 0 ? tracks[0].label : "Unknown";
+        micTap = makeTap(stream); // #11
         console.log("WebRTC: Got audio stream: " + label);
         return label;
     } catch (err) {
@@ -313,6 +353,7 @@ export function stopLocalStream() {
         state.localStream.getTracks().forEach((t) => t.stop());
         state.localStream = null;
     }
+    micTap = null; // #11
 }
 
 /** Toggle mute on the local audio track */
@@ -465,6 +506,7 @@ export async function createPeerConnection(partnerId, polite) {
         // M2 mesh: each partner has its own lane; N10 adds a video lane.
         // Try now; if Blazor has not rendered the lane yet, queue + observe.
         state.pendingTracks[partnerId] = { stream, kind };
+        if (kind !== "video" && !remoteTaps[partnerId]) remoteTaps[partnerId] = makeTap(stream); // #11
         if (tryAttachPending(partnerId)) {
             console.log("WebRTC: Attached remote " + kind + " stream for " + partnerId);
         } else {
@@ -551,17 +593,17 @@ async function computeStats(partnerId) {
     });
 }
 
-/** C15: ONE interop hop per poll for the whole conference.
- *  partnerIdsJson = JSON array; returns [{partnerId, rttMs, …}]. */
+/** C15: ONE interop hop per poll for the whole conference; #11 folds the
+ *  audio-level meters in: { mic: 0..1, entries: [{partnerId, rttMs, …, level}] }. */
 export async function peerStatsAll(partnerIdsJson) {
     const out = [];
     for (const id of JSON.parse(partnerIdsJson)) {
         const stats = await computeStats(id);
         if (stats) {
-            out.push({ partnerId: id, ...JSON.parse(stats) });
+            out.push({ partnerId: id, ...JSON.parse(stats), level: levelOf(remoteTaps[id]) });
         }
     }
-    return JSON.stringify(out);
+    return JSON.stringify({ mic: levelOf(micTap), entries: out });
 }
 
 // ── W1: Wowza WHIP ingest (RFC 9477 publish of the local mic stream) ──
@@ -759,6 +801,7 @@ export function closeConnection(partnerId) {
     delete state.channels[partnerId];
     delete state.lastStats[partnerId];
     delete state.pendingTracks[partnerId];
+    delete remoteTaps[partnerId]; // #11
     if (Object.keys(state.pendingTracks).length === 0 && trackObserver) {
         trackObserver.disconnect();
         trackObserver = null;

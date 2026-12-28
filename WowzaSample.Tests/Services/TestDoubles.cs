@@ -39,8 +39,9 @@ internal sealed class FakeMedia : IMediaBridge
     public Task<bool> ToggleMuteAsync() { Calls.Add("mute"); return Task.FromResult(true); }
     public Task SetTitleAsync(string title) { Calls.Add($"title:{title}"); return Task.CompletedTask; }
 
-    // N6/C15: canned quality payload (array over the requested ids)
-    public string? StatsJson { get; set; } = """[{"partnerId":"conn-peer","rttMs":42,"lossPct":1.5,"kbps":30,"jitterMs":3}]""";
+    // N6/C15/#11: canned quality payload (report: per-leg entries + mic meter)
+    public string? StatsJson { get; set; } =
+        """{"mic":0.42,"entries":[{"partnerId":"conn-peer","rttMs":42,"lossPct":1.5,"kbps":30,"jitterMs":3,"level":0.31}]}""";
     public Task<string?> GetPeerStatsAllJsonAsync(string partnerIdsJson)
     {
         Calls.Add($"stats:{partnerIdsJson}");

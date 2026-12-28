@@ -85,6 +85,31 @@
 /* N6: per-leg quality rows */
 .quality-row { color: #666; font-size: 12px; }
 
+/* #11: audio level meters (mic + per-leg inbound) */
+.level-bar {
+    display: block;
+    height: 6px;
+    margin: 6px 0 2px;
+    border-radius: 3px;
+    background: #e5e5e5;
+    overflow: hidden;
+}
+
+.level-bar-inline {
+    display: inline-block;
+    width: 48px;
+    height: 6px;
+    margin: 0 0 0 6px;
+    vertical-align: middle;
+}
+
+.level-fill {
+    display: block;
+    height: 100%;
+    background: linear-gradient(90deg, #27ae60, #f39c12 70%, #e74c3c);
+    transition: width 0.4s linear;
+}
+
 /* C1: in-call chat panel */
 .chat-panel { margin-top: 12px; }
 

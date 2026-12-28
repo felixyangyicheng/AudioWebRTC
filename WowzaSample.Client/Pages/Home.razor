@@ -43,6 +43,11 @@
                     <i class="bi @(Session.Muted ? "bi-mic-mute-fill" : "bi-mic")"></i>
                     @(Session.Muted ? "Unmute" : "Mute")
                 </button>
+                @* #11: local mic meter — confirms the mic really carries voice
+                   (also when muted: the bar flatlines only if muted or silent). *@
+                <div class="level-bar" role="meter" aria-label="Microphone level" aria-valuenow="@((int)(Session.MicLevel * 100))" aria-valuemin="0" aria-valuemax="100">
+                    <div class="level-fill" style="width:@((int)(Session.MicLevel * 100))%"></div>
+                </div>
             }
             <button class="btn btn-danger" @onclick="Session.HangUpAsync"
                     disabled="@(Session.Phase == CallPhase.Idle)">
@@ -80,6 +85,10 @@
                         <div class="status-row quality-row">
                             <span class="status-dot @(q.RttMs is null or < 150 ? "green" : q.RttMs < 400 ? "yellow" : "red")"></span>
                             @name: @(q.RttMs is null ? "measuring…" : $"{q.RttMs} ms") · @q.LossPct.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)% loss · @q.Kbps kbps · @q.JitterMs ms jitter
+                            @* #11: inbound level meter for this leg *@
+                            <span class="level-bar level-bar-inline" role="meter" aria-label="@($"Audio level {name}")">
+                                <span class="level-fill" style="width:@((int)(q.Level * 100))%"></span>
+                            </span>
                         </div>
                     }
                 </div>

@@ -6,8 +6,12 @@ namespace WowzaSample.Services;
 /// <param name="LossPct">Inbound audio packet loss percentage (over the sample interval).</param>
 /// <param name="Kbps">Inbound audio bitrate.</param>
 /// <param name="JitterMs">Inbound jitter buffer delay in ms.</param>
-public sealed record PeerQuality(string PartnerId, int? RttMs, double LossPct, int Kbps, int JitterMs);
+/// <param name="Level">Inbound audio level 0..1 (#11 meter).</param>
+public sealed record PeerQuality(string PartnerId, int? RttMs, double LossPct, int Kbps, int JitterMs, double Level);
 
 /// <summary>Wire shape of the bridge's peerStats() payload (typed instead of
 /// hand-rolled JsonDocument poking — the field names ARE the JS↔C# contract).</summary>
-public sealed record PeerStatsWire(string PartnerId, int? RttMs, double LossPct, int Kbps, int JitterMs);
+public sealed record PeerStatsWire(string PartnerId, int? RttMs, double LossPct, int Kbps, int JitterMs, double Level);
+
+/// <summary>#11: the whole poll response — per-leg entries + the local mic level.</summary>
+public sealed record PeerStatsReport(List<PeerStatsWire> Entries, double MicLevel);

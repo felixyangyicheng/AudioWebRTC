@@ -78,6 +78,8 @@ public sealed class CallSession : IAsyncDisposable
     public bool Sharing { get; private set; }
     // N6: live per-leg quality, refreshed every 5 s while in a call.
     public IReadOnlyList<PeerQuality> Quality { get; private set; } = [];
+    /// <summary>#11: local microphone level 0..1, refreshed with the quality poll.</summary>
+    public double MicLevel { get; private set; }
     private CancellationTokenSource? _qualityCts;
     /// <summary>UTC instant the active call started (null when idle). The 1s
     /// duration ticker lives in the CallTimer component so ticking never
@@ -710,15 +712,18 @@ public sealed class CallSession : IAsyncDisposable
                 // C15: ONE bridge hop per poll for the whole conference.
                 var ids = Partners.Select(p => p.ConnectionId).ToList();
                 var list = new List<PeerQuality>();
-                if (ParseStatsArray(await _media.GetPeerStatsAllJsonAsync(JsonSerializer.Serialize(ids))) is { } entries)
+                double mic = 0;
+                if (ParseStats(await _media.GetPeerStatsAllJsonAsync(JsonSerializer.Serialize(ids))) is { } report)
                 {
-                    foreach (var e in entries)
+                    mic = report.MicLevel;
+                    foreach (var e in report.Entries)
                     {
-                        list.Add(new PeerQuality(e.PartnerId, e.RttMs, Math.Round(e.LossPct, 1), e.Kbps, e.JitterMs));
+                        list.Add(new PeerQuality(e.PartnerId, e.RttMs, Math.Round(e.LossPct, 1), e.Kbps, e.JitterMs, e.Level));
                     }
                 }
 
                 Quality = list;
+                MicLevel = mic;
                 Notify();
             }
         }
@@ -731,7 +736,7 @@ public sealed class CallSession : IAsyncDisposable
     /// <summary>Typed bridge contract for the peerStats payload (JS↔C# wire shape).</summary>
     private static readonly JsonSerializerOptions StatsOpts = new(JsonSerializerDefaults.Web);
 
-    private static List<PeerStatsWire>? ParseStatsArray(string? json)
+    private static PeerStatsReport? ParseStats(string? json)
     {
         if (json is null)
         {
@@ -740,7 +745,7 @@ public sealed class CallSession : IAsyncDisposable
 
         try
         {
-            return JsonSerializer.Deserialize<List<PeerStatsWire>>(json, StatsOpts);
+            return JsonSerializer.Deserialize<PeerStatsReport>(json, StatsOpts);
         }
         catch (JsonException)
         {
@@ -821,6 +826,7 @@ public sealed class CallSession : IAsyncDisposable
         CallStartUtc = null;
         _peerPolite.Clear();
         Quality = [];
+        MicLevel = 0;
         StopQualityPolling();
     }
 
