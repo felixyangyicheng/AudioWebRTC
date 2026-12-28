@@ -98,10 +98,10 @@ public class SignalingService : ISignaling
         await module.InvokeVoidSafeAsync("invoke", "AnswerCall", accept, callerConnectionId);
     }
 
-    public async Task HangUpAsync()
+    public async Task HangUpAsync(string? qualityJson = null)
     {
         var module = await ModuleAsync();
-        await module.InvokeVoidSafeAsync("invoke", "HangUp");
+        await module.InvokeVoidSafeAsync("invoke", "HangUp", (object?)qualityJson);
     }
 
     /// <summary>Re-join the hub after a reconnection to restore user state.</summary>

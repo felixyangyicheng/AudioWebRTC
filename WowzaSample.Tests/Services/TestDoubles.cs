@@ -131,7 +131,14 @@ internal sealed class FakeSignaling : ISignaling
 
     public Task CallUserAsync(string targetConnectionId) { Calls.Add($"CallUser:{targetConnectionId}"); return Task.CompletedTask; }
     public Task AnswerCallAsync(bool accept, string callerConnectionId) { Calls.Add($"AnswerCall:{accept}:{callerConnectionId}"); return Task.CompletedTask; }
-    public Task HangUpAsync() { Calls.Add("hangup"); return Task.CompletedTask; }
+    public Task HangUpAsync(string? qualityJson = null)
+    {
+        Calls.Add("hangup");
+        LastHangUpQuality = qualityJson; // #13
+        return Task.CompletedTask;
+    }
+
+    public string? LastHangUpQuality { get; set; }
     public Task RejoinAsync() { Calls.Add("rejoin"); return Task.CompletedTask; }
     public Task LeaveAsync() { Calls.Add("leave"); return Task.CompletedTask; }
     public Task SendSignalAsync(string signal, string targetConnectionId) { Calls.Add($"signal:{signal}:{targetConnectionId}"); return Task.CompletedTask; }

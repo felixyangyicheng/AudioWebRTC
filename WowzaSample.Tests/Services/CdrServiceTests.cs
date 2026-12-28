@@ -20,7 +20,8 @@ public class CdrServiceTests
             var writer = new CdrServiceFactoryProbe(file).Writer;
 
             var started = new DateTime(2026, 12, 26, 10, 0, 0, DateTimeKind.Utc);
-            await writer.WriteAsync(new CallRecord(["Alice", "Bob"], started, started.AddSeconds(95), "hangup"));
+            await writer.WriteAsync(new CallRecord(["Alice", "Bob"], started, started.AddSeconds(95), "hangup",
+                """{"avgRttMs":42,"legs":1}""")); // #13 quality column + legacy upgrade
             await writer.WriteAsync(new CallRecord(["Carol", "Dave", "Eve"], started.AddMinutes(1), started.AddMinutes(2), "disconnect"));
 
             var recent = await writer.RecentAsync();
@@ -103,6 +104,25 @@ public class HubCdrTests
             r.Participants.Count == 2 &&
             (r.EndedUtc - r.StartedUtc).TotalSeconds >= 0 &&
             (r.EndedUtc - r.StartedUtc).TotalSeconds < 60)), Times.Once);
+    }
+
+    [Fact]
+    public async Task HangUp_PersistsTheClientsQualitySummary()
+    {
+        var registry = new CallRegistry();
+        var cdr = new Moq.Mock<ICdrWriter>();
+        var hub = TestHubFactory.Create(registry, cdr.Object, CallerId);
+
+        var alice = new User { Username = "Alice", ConnectionId = CallerId };
+        var bob = new User { Username = "Bob", ConnectionId = TargetId };
+        registry.AddUser(alice);
+        registry.AddUser(bob);
+        Assert.True(registry.TryStartCall(alice, bob));
+
+        const string quality = """{"legs":1,"avgRttMs":40,"maxLossPct":0.5,"avgKbps":29}""";
+        await hub.HangUp(quality); // #13
+
+        cdr.Verify(w => w.WriteAsync(It.Is<CallRecord>(r => r.QualityJson == quality)), Times.Once);
     }
 
     [Fact]

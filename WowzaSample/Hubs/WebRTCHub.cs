@@ -320,11 +320,13 @@ namespace WowzaSample.Hubs
             SendUserListUpdate();
         }
 
-        public async Task HangUp()
+        // #13: one HangUp surface; qualityJson is optional (old bridges may
+        // invoke("HangUp") with zero args — SignalR pads the default).
+        public async Task HangUp(string? qualityJson = null)
         {
             try
             {
-                await HangUpCore("hangup");
+                await HangUpCore("hangup", qualityJson);
             }
             catch (CallStateUnavailableException ex)
             {
@@ -333,7 +335,7 @@ namespace WowzaSample.Hubs
             }
         }
 
-        private async Task HangUpCore(string endReason)
+        private async Task HangUpCore(string endReason, string? qualityJson = null)
         {
             var callingUser = await _registry.FindUserAsync(Context.ConnectionId);
 
@@ -356,7 +358,7 @@ namespace WowzaSample.Hubs
             if (outcome.CallDestroyed && outcome.StartedUtc is { } started)
             {
                 var participants = peers.Select(p => p.Username).Append(callingUser.Username).ToList();
-                await _cdr.WriteAsync(new CallRecord(participants, started, DateTime.UtcNow, endReason));
+                await _cdr.WriteAsync(new CallRecord(participants, started, DateTime.UtcNow, endReason, qualityJson));
                 CallsEnded.Add(1);
                 _logger.LogInformation("CDR: {Count}-participant call ended ({Reason}, {Seconds:N0}s)",
                     participants.Count, endReason, (DateTime.UtcNow - started).TotalSeconds);

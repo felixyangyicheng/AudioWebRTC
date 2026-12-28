@@ -234,12 +234,30 @@ public sealed class CallSession : IAsyncDisposable
             return;
         }
 
-        await _signaling.HangUpAsync();
+        await _signaling.HangUpAsync(BuildQualitySummary()); // #13
         await _media.CloseAllConnectionsAsync();
 
         ResetCallState();
         await _media.SetTitleAsync(DefaultTitle);
         Notify();
+    }
+
+    /// <summary>#13: fold the last quality samples into a tiny CDR summary.</summary>
+    private string? BuildQualitySummary()
+    {
+        if (Quality.Count == 0)
+        {
+            return null;
+        }
+
+        var rtts = Quality.Where(q => q.RttMs is int r).Select(q => q.RttMs!.Value).ToList();
+        return JsonSerializer.Serialize(new
+        {
+            legs = Quality.Count,
+            avgRttMs = rtts.Count > 0 ? (int?)rtts.Average() : null,
+            maxLossPct = Math.Round(Quality.Max(q => q.LossPct), 1),
+            avgKbps = (int)Quality.Average(q => (double)q.Kbps),
+        });
     }
 
     public async Task ToggleMuteAsync()

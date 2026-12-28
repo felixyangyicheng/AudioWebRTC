@@ -35,7 +35,8 @@ public interface ISignaling : IAsyncDisposable
     Task StartAsync(string hubUrl, string username, string room = "Main");
     Task CallUserAsync(string targetConnectionId);
     Task AnswerCallAsync(bool accept, string callerConnectionId);
-    Task HangUpAsync();
+    /// <summary>#13: optional media-quality summary (JSON) recorded in the CDR.</summary>
+    Task HangUpAsync(string? qualityJson = null);
     Task RejoinAsync();
     /// <summary>E26: graceful lobby exit (stop the browser SignalR connection;
     /// a later StartAsync reconnects cleanly).</summary>

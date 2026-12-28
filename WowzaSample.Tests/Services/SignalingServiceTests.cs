@@ -123,7 +123,7 @@ public class SignalingServiceTests
         var invokes = module.Calls.Where(c => c.Id == "invoke").Select(c => c.Args).ToList();
         Assert.Contains(new object?[] { "CallUser", "conn-b" }, invokes, ListComparer);
         Assert.Contains(new object?[] { "AnswerCall", true, "conn-a" }, invokes, ListComparer);
-        Assert.Contains(new object?[] { "HangUp" }, invokes, ListComparer);
+        Assert.Contains(new object?[] { "HangUp", null }, invokes, ListComparer); // #13: explicit null quality
         Assert.Contains(new object?[] { "SendSignal", "{\"type\":\"offer\"}", "conn-b" }, invokes, ListComparer);
     }
 

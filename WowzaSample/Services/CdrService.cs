@@ -8,11 +8,14 @@ namespace WowzaSample.Services;
 /// <param name="StartedUtc">Establishment time.</param>
 /// <param name="EndedUtc">Teardown time.</param>
 /// <param name="EndReason">"hangup" (voluntary) or "disconnect" (connection lost).</param>
+/// <param name="QualityJson">#13: client-reported media quality at teardown
+/// (avg RTT / peak loss / mean bitrate JSON); null when no samples existed.</param>
 public sealed record CallRecord(
     IReadOnlyList<string> Participants,
     DateTime StartedUtc,
     DateTime EndedUtc,
-    string EndReason)
+    string EndReason,
+    string? QualityJson = null)
 {
     public double DurationSeconds => (EndedUtc - StartedUtc).TotalSeconds;
 }
@@ -124,11 +127,25 @@ internal sealed class SqliteCdrWriter : ICdrWriter, IDisposable
                 ended_utc TEXT NOT NULL,
                 duration_seconds REAL NOT NULL,
                 end_reason TEXT NOT NULL,
-                recorded_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+                recorded_utc TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+                quality TEXT
             );
             CREATE INDEX IF NOT EXISTS ix_call_records_ended ON call_records (ended_utc DESC);
             """;
         cmd.ExecuteNonQuery();
+
+        // #13: in-place upgrade for databases created before the quality column.
+        using var upgrade = conn.CreateCommand();
+        upgrade.CommandText = "ALTER TABLE call_records ADD COLUMN quality TEXT";
+        try
+        {
+            upgrade.ExecuteNonQuery(); // SQLite has no ADD COLUMN IF NOT EXISTS
+        }
+        catch (Microsoft.Data.Sqlite.SqliteException)
+        {
+            // duplicate column — table already current
+        }
+
         _initialized = true;
     }
 
@@ -156,14 +173,15 @@ internal sealed class SqliteCdrWriter : ICdrWriter, IDisposable
                 using var conn = Open();
                 using var cmd = conn.CreateCommand();
                 cmd.CommandText = """
-                    INSERT INTO call_records (participants, started_utc, ended_utc, duration_seconds, end_reason)
-                    VALUES ($p, $s, $e, $d, $r)
+                    INSERT INTO call_records (participants, started_utc, ended_utc, duration_seconds, end_reason, quality)
+                    VALUES ($p, $s, $e, $d, $r, $q)
                     """;
                 cmd.Parameters.AddWithValue("$p", JsonSerializer.Serialize(record.Participants));
                 cmd.Parameters.AddWithValue("$s", record.StartedUtc.ToString("O"));
                 cmd.Parameters.AddWithValue("$e", record.EndedUtc.ToString("O"));
                 cmd.Parameters.AddWithValue("$d", record.DurationSeconds);
                 cmd.Parameters.AddWithValue("$r", record.EndReason);
+                cmd.Parameters.AddWithValue("$q", (object?)record.QualityJson ?? DBNull.Value); // #13
                 cmd.ExecuteNonQuery();
             }
             catch (Exception ex)
@@ -280,11 +298,18 @@ internal sealed class PostgresCdrWriter : ICdrWriter, IAsyncDisposable
                 ended_utc TIMESTAMPTZ NOT NULL,
                 duration_seconds DOUBLE PRECISION NOT NULL,
                 end_reason TEXT NOT NULL,
-                recorded_utc TIMESTAMPTZ NOT NULL DEFAULT now()
+                recorded_utc TIMESTAMPTZ NOT NULL DEFAULT now(),
+                quality TEXT
             );
             CREATE INDEX IF NOT EXISTS "ix_{_table}_ended" ON "{_table}" (ended_utc DESC);
             """);
         await cmd.ExecuteNonQueryAsync();
+
+        // #13: in-place upgrade for tables created before the quality column.
+        await using var upgrade = _dataSource.CreateCommand($"""
+            ALTER TABLE "{_table}" ADD COLUMN IF NOT EXISTS quality TEXT
+            """);
+        await upgrade.ExecuteNonQueryAsync();
     }
 
     // B11: TRUE async now — the hub awaits these; the old sync-over-async
@@ -296,14 +321,15 @@ internal sealed class PostgresCdrWriter : ICdrWriter, IAsyncDisposable
         try
         {
             await using var cmd = _dataSource.CreateCommand($"""
-                INSERT INTO "{_table}" (participants, started_utc, ended_utc, duration_seconds, end_reason)
-                VALUES ($1, $2, $3, $4, $5)
+                INSERT INTO "{_table}" (participants, started_utc, ended_utc, duration_seconds, end_reason, quality)
+                VALUES ($1, $2, $3, $4, $5, $6)
                 """);
             cmd.Parameters.AddWithValue(JsonSerializer.Serialize(record.Participants));
             cmd.Parameters.AddWithValue(record.StartedUtc);
             cmd.Parameters.AddWithValue(record.EndedUtc);
             cmd.Parameters.AddWithValue(record.DurationSeconds);
             cmd.Parameters.AddWithValue(record.EndReason);
+            cmd.Parameters.AddWithValue((object?)record.QualityJson ?? DBNull.Value); // #13
             await cmd.ExecuteNonQueryAsync();
         }
         catch (Exception ex)
