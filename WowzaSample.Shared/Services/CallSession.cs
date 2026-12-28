@@ -412,6 +412,20 @@ public sealed class CallSession : IAsyncDisposable
         _media.OnPeerState += OnPeerStateAsync;
         _media.OnChat += OnChatAsync;
 
+        // #15: M toggles mute, H hangs up — only meaningful in a call.
+        _media.OnHotkey += async key =>
+        {
+            switch (key)
+            {
+                case "m" when Phase == CallPhase.InCall:
+                    await ToggleMuteAsync();
+                    break;
+                case "h" when Phase != CallPhase.Idle:
+                    await HangUpAsync();
+                    break;
+            }
+        };
+
         // WHIP publishes that die inside the bridge (ICE failure, ingest went
         // away) must flip our UI flag too — the toggle button would otherwise
         // claim "Publishing" forever.

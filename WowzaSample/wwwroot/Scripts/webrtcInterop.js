@@ -309,6 +309,23 @@ export function setDotNetRef(dotNetRef) {
     state.dotNetRef = dotNetRef;
 }
 
+// #15: global call shortcuts (M mute, H hang up) — ignored while typing or
+// with modifiers, so they never eat chat input.
+let hotkeysBound = false;
+export function bindHotkeys(dotNetRef) {
+    if (hotkeysBound) return;
+    hotkeysBound = true;
+    document.addEventListener("keydown", (ev) => {
+        if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+        const t = ev.target;
+        if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+        const k = (ev.key || "").toLowerCase();
+        if ((k === "m" || k === "h") && dotNetRef) {
+            dotNetRef.invokeMethodAsync("OnHotkey", k);
+        }
+    });
+}
+
 /** Set document title safely (value passed as a parameter, never eval'd) */
 export function setTitle(title) {
     document.title = title;

@@ -25,6 +25,9 @@ public class WebRTCService : IMediaBridge
     /// <summary>Fires when the bridge negotiates a new local description (offer/answer) that must be relayed (T1).</summary>
     public event Func<string, string, Task>? OnLocalDescription;
 
+    /// <summary>#15: M/H shortcuts reported by the bridge.</summary>
+    public event Action<string>? OnHotkey;
+
     public WebRTCService(IJSRuntime js)
     {
         _js = js;
@@ -38,6 +41,7 @@ public class WebRTCService : IMediaBridge
         var module = await ModuleAsync();
         _dotNetRef = DotNetObjectReference.Create(this);
         await module.InvokeVoidSafeAsync("setDotNetRef", _dotNetRef);
+        await module.InvokeVoidSafeAsync("bindHotkeys", _dotNetRef); // #15
         _initialized = true;
     }
 
@@ -143,6 +147,10 @@ public class WebRTCService : IMediaBridge
         if (OnLocalDescription != null)
             await OnLocalDescription.Invoke(partnerId, descriptionJson);
     }
+
+    /// <summary>Called by JS on a global M/H keydown (#15).</summary>
+    [JSInvokable("OnHotkey")]
+    public void OnHotkeyFromJS(string key) => OnHotkey?.Invoke(key);
 
     // ── C1: chat DataChannel ──
 

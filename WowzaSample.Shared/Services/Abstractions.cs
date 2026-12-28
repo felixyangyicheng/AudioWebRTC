@@ -62,6 +62,10 @@ public interface IMediaBridge : IAsyncDisposable
     /// itself (onnegotiationneeded) and hands them to .NET for hub relay.</summary>
     event Func<string, string, Task>? OnLocalDescription;
 
+    /// <summary>#15: global call shortcut pressed ("m"/"h"), reported by the
+    /// bridge's document-level keydown listener (never fires inside inputs).</summary>
+    event Action<string>? OnHotkey;
+
     Task InitializeAsync();
     Task<string> GetUserMediaAsync();
 

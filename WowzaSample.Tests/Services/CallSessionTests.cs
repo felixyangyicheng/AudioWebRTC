@@ -593,6 +593,29 @@ public class CallSessionTests
     }
 
     [Fact]
+    public async Task Hotkeys_MuteTogglesAndHangUpEndsCall()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            media.RaiseHotkey("m"); // #15
+            Assert.Contains("mute", media.Calls);
+
+            media.RaiseHotkey("h");
+            Assert.Contains("hangup", signaling.Calls);
+            Assert.Equal(CallPhase.Idle, session.Phase);
+
+            media.Calls.Clear();
+            media.RaiseHotkey("m"); // idle: must be ignored
+            Assert.DoesNotContain("mute", media.Calls);
+        }
+    }
+
+    [Fact]
     public async Task TypingControlFrame_ShowsHintWithoutTouchingTranscript()
     {
         var (session, media, signaling, _) = CreateSession();
