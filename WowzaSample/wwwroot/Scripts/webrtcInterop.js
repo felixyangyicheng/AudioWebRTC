@@ -550,6 +550,17 @@ export function sendChat(partnerId, text) {
     return false;
 }
 
+/** #12: fire-and-forget typing hint on the same channel — control frame
+ *  prefixed with US (0x1E), which human chat can never start with (the
+ *  session trims input). Not queued: staleness beats replay. */
+export function sendTyping(partnerId) {
+    const ch = state.channels[partnerId];
+    if (ch && ch.readyState === "open") {
+        try { ch.send("typing"); return true; } catch (e) { return false; }
+    }
+    return false;
+}
+
 /** N6/C15: compute per-leg call quality (RTT, packet loss %, receive kbps). */
 async function computeStats(partnerId) {
     const pc = state.connections[partnerId];

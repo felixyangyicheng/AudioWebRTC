@@ -593,6 +593,40 @@ public class CallSessionTests
     }
 
     [Fact]
+    public async Task TypingControlFrame_ShowsHintWithoutTouchingTranscript()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await signaling.RaiseChat(PeerId, "\u001Etyping");
+
+            Assert.Equal("Bob", session.TypingPartner); // #12
+            Assert.Empty(session.Chat);                 // control never persists
+        }
+    }
+
+    [Fact]
+    public async Task NotifyTyping_IsThrottledAndFanOutPerPartner()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            await session.NotifyTypingAsync();
+            await session.NotifyTypingAsync(); // inside the 2 s window: dropped
+
+            Assert.Single(media.Calls, c => c == $"typing:{PeerId}");
+        }
+    }
+
+    [Fact]
     public async Task ChatTranscript_IsCappedAtMaxLines()
     {
         var (session, _, signaling, _) = CreateSession();

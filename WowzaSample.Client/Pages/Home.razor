@@ -218,10 +218,15 @@
                 <div class="chat-input">
                     <input type="text" class="form-control" @bind="_chatText" @bind:event="oninput"
                            placeholder="Type a message…" maxlength="400" @onkeydown="OnChatKey"
+                           @onkeyup="OnChatKeyUp"
                            aria-label="Chat message" />
                     <button class="btn btn-primary" @onclick="SendChatClicked"
                             disabled="@string.IsNullOrWhiteSpace(_chatText)">Send</button>
                 </div>
+                @if (Session.TypingPartner is { } typing)
+                {
+                    <div class="typing-hint"><em>@typing is typing…</em></div>
+                }
             </div>
         }
     </div>
@@ -248,6 +253,15 @@
     }
 
     private Task SendChatClicked() => SendChatAsync();
+
+    // #12: piggyback the typing hint on key-up (session throttles to 2 s).
+    private async Task OnChatKeyUp(Microsoft.AspNetCore.Components.Web.KeyboardEventArgs e)
+    {
+        if (e.Key is not ("Enter" or "Shift" or "Control" or "Alt"))
+        {
+            await Session.NotifyTypingAsync();
+        }
+    }
 
     private async Task SendChatAsync()
     {

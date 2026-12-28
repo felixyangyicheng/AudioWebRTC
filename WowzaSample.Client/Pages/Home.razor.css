@@ -113,6 +113,8 @@
 /* C1: in-call chat panel */
 .chat-panel { margin-top: 12px; }
 
+.typing-hint { color: #777; font-size: 12px; margin-top: 4px; }
+
 .chat-log {
     max-height: 220px;
     overflow-y: auto;

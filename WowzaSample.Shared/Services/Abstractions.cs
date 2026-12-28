@@ -86,6 +86,10 @@ public interface IMediaBridge : IAsyncDisposable
     /// <summary>Send one chat line to a partner; false when the channel is not open.</summary>
     Task<bool> SendChatAsync(string partnerId, string text);
 
+    /// <summary>#12: fire-and-forget typing hint (control frame on the chat
+    /// channel); false when the channel is not open.</summary>
+    Task<bool> SendTypingAsync(string partnerId);
+
     /// <summary>Set the browser tab title (used for incoming-call flashing).</summary>
     Task SetTitleAsync(string title);
 

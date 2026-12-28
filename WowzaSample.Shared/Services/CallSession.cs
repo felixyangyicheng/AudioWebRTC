@@ -68,6 +68,13 @@ public sealed class CallSession : IAsyncDisposable
     // C1: in-call text chat carried over the P2P DataChannels (never the hub).
     public IReadOnlyList<ChatLine> Chat { get; private set; } = [];
     public event Func<ChatLine, Task>? ChatReceived;
+
+    // #12: "X is typing…" hint (control frame on the chat channel; cleared
+    // after a short quiet period).
+    public string? TypingPartner { get; private set; }
+    private DateTime _lastTypingSentUtc;
+    private int _typingClearToken;
+    private const char TypingControlPrefix = '\u001E';
     // CDR: recent completed calls, loaded once after connecting.
     public IReadOnlyList<CallSummary> RecentCalls { get; private set; } = [];
     // N9: the lobby room this session joined.
@@ -447,6 +454,16 @@ public sealed class CallSession : IAsyncDisposable
 
     private Task OnChatAsync(string partnerId, string text)
     {
+        // #12: control frames never enter the transcript.
+        if (text.Length > 0 && text[0] == TypingControlPrefix)
+        {
+            TypingPartner = Partners.FirstOrDefault(p => p.ConnectionId == partnerId)?.Username ?? partnerId;
+            Notify();
+            var token = ++_typingClearToken;
+            _ = ClearTypingAfterAsync(token);
+            return Task.CompletedTask;
+        }
+
         var name = Partners.FirstOrDefault(p => p.ConnectionId == partnerId)?.Username ?? partnerId;
         var line = new ChatLine(partnerId, name, text, DateTime.UtcNow);
         AppendChat(line);
@@ -489,6 +506,38 @@ public sealed class CallSession : IAsyncDisposable
 
         AppendChat(new ChatLine(MyConnectionId ?? "", _signaling.MyUsername ?? "me", trimmed, DateTime.UtcNow));
         Notify();
+    }
+
+    /// <summary>#12: chat-input keypress; broadcasts a typing hint to every
+    /// open leg at most once per 2 s (staleness over replay).</summary>
+    public async Task NotifyTypingAsync()
+    {
+        if (Phase != CallPhase.InCall)
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        if (now - _lastTypingSentUtc < TimeSpan.FromSeconds(2))
+        {
+            return;
+        }
+
+        _lastTypingSentUtc = now;
+        foreach (var partner in Partners)
+        {
+            await _media.SendTypingAsync(partner.ConnectionId);
+        }
+    }
+
+    private async Task ClearTypingAfterAsync(int token)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(3));
+        if (token == _typingClearToken && TypingPartner is not null)
+        {
+            TypingPartner = null;
+            Notify();
+        }
     }
 
     // A7: bound the in-call transcript — an unbounded spread copy grew O(n)

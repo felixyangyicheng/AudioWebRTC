@@ -156,6 +156,13 @@ public class WebRTCService : IMediaBridge
         return await module.InvokeSafeAsync<bool>("sendChat", partnerId, text);
     }
 
+    /// <summary>#12: send a typing hint frame to one partner.</summary>
+    public async Task<bool> SendTypingAsync(string partnerId)
+    {
+        var module = await EnsureInitializedAsync();
+        return await module.InvokeSafeAsync<bool>("sendTyping", partnerId);
+    }
+
     /// <summary>Called by JS when a chat DataChannel receives a message (C1).</summary>
     [JSInvokable("OnChat")]
     public async Task OnChatFromJS(string partnerId, string text)

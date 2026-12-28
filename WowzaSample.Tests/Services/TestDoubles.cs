@@ -62,6 +62,12 @@ internal sealed class FakeMedia : IMediaBridge
         return Task.FromResult(ChatOpens);
     }
 
+    public Task<bool> SendTypingAsync(string partnerId)
+    {
+        Calls.Add($"typing:{partnerId}");
+        return Task.FromResult(ChatOpens);
+    }
+
     /// <summary>false = channel exists but is neither open nor queueable (A5).</summary>
     public bool ChatOpens { get; set; } = true;
 
