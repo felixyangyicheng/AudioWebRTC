@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Collections.Concurrent;
 using StackExchange.Redis;
 using WowzaSample.Models;
 
@@ -360,7 +361,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
         // The user-presence count loop needs the bare "u:" space; we keep the
         // prefix scheme opaque to Lua by passing fully-qualified keys and,
         // where a loop is required, the prefix as ARGV.
-        var result = await _db.ScriptEvaluateAsync(
+        var result = await EvalAsync(
             TryAddUserLua,
             [UserKey(user.ConnectionId), _idxUsers, _idxRooms],
             [user.ConnectionId, Serialize(user), (int)_presenceTtl.TotalSeconds, _maxUsers, _p,
@@ -374,7 +375,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
         // for a demo: the leave script prunes call index/keys.
         // B8: also reports the departed room, then reclaims it from idx:rooms
         // when no live user remains in it.
-        var departed = await _db.ScriptEvaluateAsync(
+        var departed = await EvalAsync(
             RemoveUserLua,
             [UserKey(connectionId), _idxUsers],
             [connectionId]).ConfigureAwait(false);
@@ -382,13 +383,13 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
         var room = (string?)departed;
         if (!string.IsNullOrEmpty(room))
         {
-            await _db.ScriptEvaluateAsync(
+            await EvalAsync(
                 ReclaimRoomLua,
                 [_idxUsers, _idxRooms],
                 [room!, _p]).ConfigureAwait(false);
         }
 
-        await _db.ScriptEvaluateAsync(
+        await EvalAsync(
             LeaveCallLua,
             [CallKey(connectionId), _idxCalls],
             [(int)_presenceTtl.TotalSeconds, connectionId, _p + "c:"]).ConfigureAwait(false);
@@ -402,7 +403,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
 
     public async ValueTask<List<User>> GetUserListSnapshotAsync(string? room = null)
     {
-        var result = await _db.ScriptEvaluateAsync(
+        var result = await EvalAsync(
             SnapshotUsersLua, [_idxUsers, _idxRooms], [_p + "u:", _p + "c:", room ?? ""]).ConfigureAwait(false);
         return ToUserList(result);
     }
@@ -457,7 +458,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
 
     public async ValueTask<User?> RelayCheckAsync(string senderConnectionId, string targetConnectionId)
     {
-        var result = await _db.ScriptEvaluateAsync(
+        var result = await EvalAsync(
             RelayCheckLua,
             [UserKey(senderConnectionId), UserKey(targetConnectionId), CallKey(senderConnectionId),
                 (RedisKey)(_p + "touch:" + senderConnectionId)],
@@ -475,7 +476,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
 
     public async ValueTask<bool> TryAddOfferAsync(User caller, User callee)
     {
-        var result = await _db.ScriptEvaluateAsync(
+        var result = await EvalAsync(
             TryAddOfferLua,
             [OfferKey(caller.ConnectionId, callee.ConnectionId), OfrKey(caller.ConnectionId), _idxCallers, _idxOffers],
             [
@@ -491,7 +492,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
 
     public async ValueTask<int> RemoveOfferAsync(string callerId, string calleeId)
     {
-        var result = await _db.ScriptEvaluateAsync(
+        var result = await EvalAsync(
             RemoveOfferLua,
             [OfferKey(callerId, calleeId), OfrKey(callerId), _idxCallers, _idxOffers],
             [callerId, calleeId]).ConfigureAwait(false);
@@ -500,7 +501,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
 
     public async ValueTask<int> RemoveOffersByCallerAsync(string callerId)
     {
-        var result = await _db.ScriptEvaluateAsync(
+        var result = await EvalAsync(
             RemoveOffersByCallerLua,
             [OfrKey(callerId), _idxCallers, _idxOffers],
             [callerId, _p + "o:"]).ConfigureAwait(false);
@@ -509,7 +510,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
 
     public async ValueTask<bool> TryStartCallAsync(User userA, User userB)
     {
-        var result = await _db.ScriptEvaluateAsync(
+        var result = await EvalAsync(
             TryStartCallLua,
             [CallKey(userA.ConnectionId), CallKey(userB.ConnectionId), _idxCalls],
             [
@@ -525,7 +526,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
 
     public async ValueTask<LeaveOutcome> LeaveCallAsync(string connectionId)
     {
-        var result = await _db.ScriptEvaluateAsync(
+        var result = await EvalAsync(
             LeaveCallLua,
             [CallKey(connectionId), _idxCalls],
             [(int)_presenceTtl.TotalSeconds, connectionId, _p + "c:"]).ConfigureAwait(false);
@@ -569,7 +570,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
 
     public async ValueTask<List<User>?> JoinCallAsync(User joiner, string existingMemberId)
     {
-        var result = await _db.ScriptEvaluateAsync(
+        var result = await EvalAsync(
             JoinCallLua,
             [CallKey(existingMemberId), _idxCalls],
             [
@@ -597,12 +598,12 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
         // FIX: the call document lives at c:{connId} — GET the real key (the old
         // script GETed the bare "c:" prefix, so member TTLs were never renewed
         // and calls older than the presence TTL lost their relay state).
-        await _db.ScriptEvaluateAsync(
+        await EvalAsync(
             TouchPresenceLua,
             [UserKey(connectionId), CallKey(connectionId)],
             [(int)_presenceTtl.TotalSeconds, _p + "c:", _p + "u:"]).ConfigureAwait(false);
 
-        await _db.ScriptEvaluateAsync(
+        await EvalAsync(
             TouchOffersLua,
             [OfrKey(connectionId)],
             [(int)_presenceTtl.TotalSeconds, connectionId, _p + "o:"]).ConfigureAwait(false);
@@ -615,7 +616,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
 
     public async ValueTask<List<UserCall>> SnapshotCallsAsync()
     {
-        var result = await _db.ScriptEvaluateAsync(
+        var result = await EvalAsync(
             SnapshotCallsLua, [_idxCalls], [_p + "c:"]).ConfigureAwait(false);
 
         var calls = new List<UserCall>();
@@ -629,7 +630,7 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
 
     public async ValueTask<List<CallOffer>> SnapshotOffersAsync()
     {
-        var result = await _db.ScriptEvaluateAsync(
+        var result = await EvalAsync(
             SnapshotOffersLua, [_idxOffers], [_p + "o:"]).ConfigureAwait(false);
 
         var offers = new List<CallOffer>();
@@ -647,6 +648,51 @@ internal sealed class RedisCallRegistry : ICallRegistry, IDisposable, IAsyncDisp
         {
             _mux.Dispose();
         }
+    }
+
+    // Round-3 #3: EVALSHA-first script execution. The first call of each
+    // script sends the full body (EVAL) and warms the server-side script
+    // cache in the background; every later call sends only the 20-byte SHA1
+    // digest (EVALSHA). A NOSCRIPT (server eviction / restart) transparently
+    // falls back to a full EVAL once and re-warms.
+    private readonly ConcurrentDictionary<string, byte[]?> _scriptSha = new(StringComparer.Ordinal);
+
+    private async ValueTask<RedisResult> EvalAsync(string lua, RedisKey[] keys, RedisValue[] args)
+    {
+        if (_scriptSha.TryGetValue(lua, out var sha) && sha is not null)
+        {
+            try
+            {
+                return await _db.ScriptEvaluateAsync(sha, keys, args).ConfigureAwait(false);
+            }
+            catch (RedisServerException ex) when (ex.Message.Contains("NOSCRIPT", StringComparison.Ordinal))
+            {
+                _scriptSha[lua] = null; // fall through to EVAL + re-warm
+            }
+        }
+
+        var result = await _db.ScriptEvaluateAsync(lua, keys, args).ConfigureAwait(false);
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                foreach (var endpoint in _mux.GetEndPoints())
+                {
+                    var digest = await _mux.GetServer(endpoint).ScriptLoadAsync(lua).ConfigureAwait(false);
+                    if (digest is not null && digest.Length > 0)
+                    {
+                        _scriptSha[lua] = digest;
+                    }
+                }
+            }
+            catch
+            {
+                // not connected yet — the next EVAL retries the warm
+            }
+        });
+
+        return result;
     }
 
     public async ValueTask DisposeAsync()
