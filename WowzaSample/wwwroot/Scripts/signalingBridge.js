@@ -94,8 +94,13 @@ export async function start(hubUrl, ref, username, room) {
     connection = builder.build();
 
     // ── Hub → .NET callbacks (ids must match [JSInvokable("...")] names) ──
-    const on = (event, handler) => connection.on(event, (...args) =>
-        dotNetRef.invokeMethodAsync(handler, ...args));
+    const on = (event, handler) => connection.on(event, (...args) => {
+        // During hub churn the .NET handler can reject (its outbound RPC hits
+        // the dying connection) — swallow HERE or every frame during a
+        // restart/deploy becomes an unhandled Promise rejection (pageerror).
+        Promise.resolve(dotNetRef.invokeMethodAsync(handler, ...args))
+            .catch((e) => console.warn("Signaling: handler " + handler + " failed", e));
+    });
 
     on("updateUserList", "OnUserListUpdated");
     // D1: delta events.
@@ -114,12 +119,15 @@ export async function start(hubUrl, ref, username, room) {
 
     // ── Connection state → .NET ──
     connection.onreconnecting((error) =>
-        dotNetRef.invokeMethodAsync("OnReconnecting", error ? error.message : ""));
+        Promise.resolve(dotNetRef.invokeMethodAsync("OnReconnecting", error ? error.message : ""))
+            .catch((e) => console.warn("Signaling: OnReconnecting failed", e)));
     connection.onreconnected((connectionId) =>
-        dotNetRef.invokeMethodAsync("OnReconnected", connectionId || ""));
+        Promise.resolve(dotNetRef.invokeMethodAsync("OnReconnected", connectionId || ""))
+            .catch((e) => console.warn("Signaling: OnReconnected failed", e)));
     connection.onclose((error) =>
     {
-        dotNetRef.invokeMethodAsync("OnDisconnected", error ? error.message : "");
+        Promise.resolve(dotNetRef.invokeMethodAsync("OnDisconnected", error ? error.message : ""))
+            .catch((e) => console.warn("Signaling: OnDisconnected failed", e));
         scheduleColdReconnect(); // R4
     });
 
@@ -145,7 +153,13 @@ export async function start(hubUrl, ref, username, room) {
 
 /** Invoke a hub method, forwarding extra arguments to the server. */
 export function invoke(methodName, ...args) {
-    return connection.invoke(methodName, ...args);
+    // #20: a dead/restarting hub must never reject into the WASM handler
+    // chain (unhandled rejections at the bridge boundary); callers see the
+    // consequence through connection-state events instead.
+    return connection.invoke(methodName, ...args).catch((e) => {
+        console.warn("Signaling: " + methodName + " failed", e);
+        return undefined;
+    });
 }
 
 // R4: exponential backoff (1,2,4,8,16,30 s) re-connection after a server

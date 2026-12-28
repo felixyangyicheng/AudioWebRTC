@@ -435,12 +435,15 @@ public class CallFlowTests
             await alice.Locator("h4", new() { HasTextString = "Welcome to WebRTC Audio Caller" })
                 .WaitForAsync(new() { Timeout = 10_000 });
 
+            // #16: while the prompt is up again, its room field offers the
+            // live-room datalist fetched from GET /api/rooms (options are
+            // never VISIBLE — match attached).
+            await alice.WaitForSelectorAsync("datalist#room-options option",
+                new() { State = WaitForSelectorState.Attached, Timeout = 20_000 });
+
             await alice.Locator("input[placeholder='Your name']").FillAsync("Alice");
             await alice.GetByRole(AriaRole.Button, new() { Name = "Join" }).ClickAsync();
             await alice.Locator(".connection-bar.connected").WaitForAsync(new() { Timeout = 30_000 });
-
-            // #16: the room field carries a datalist fed by GET /api/rooms
-            await alice.WaitForSelectorAsync("datalist#room-options option");
 
             Assert.Empty(errors);
         }
@@ -529,11 +532,19 @@ public class CallFlowTests
             foreach (var (page, who) in new[] { (alice, "alice"), (bob, "bob") })
             {
                 await page.ReloadAsync();
-                await page.GetByRole(AriaRole.Button, new() { Name = "Sign in" })
-                    .WaitForAsync(new() { Timeout = 45_000 });
-                await page.Locator("#username").FillAsync(who);
-                await page.GetByRole(AriaRole.Button, new() { Name = "Sign in" }).ClickAsync();
-                await page.WaitForURLAsync(WebAppFixture.Url + "/");
+
+                // Data Protection keys persist per-profile on disk, so the auth
+                // cookie usually SURVIVES a local restart — the reload lands on
+                // the lobby with a dead socket and the bridge's cold-reconnect
+                // (or a manual re-sign-in on key rotation) rebuilds the session.
+                var signIn = page.GetByRole(AriaRole.Button, new() { Name = "Sign in" });
+                if (await signIn.CountAsync() > 0)
+                {
+                    await page.Locator("#username").FillAsync(who);
+                    await signIn.ClickAsync();
+                    await page.WaitForURLAsync(WebAppFixture.Url + "/");
+                }
+
                 await page.Locator("h4", new() { HasTextString = "Welcome to WebRTC Audio Caller" })
                     .WaitForAsync(new() { Timeout = 45_000 });
             }
