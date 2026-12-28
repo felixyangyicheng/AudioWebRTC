@@ -26,12 +26,18 @@ internal sealed class ThrottlingHubFilter : IHubFilter
     private readonly double _burst;
     private readonly ConcurrentDictionary<string, Bucket> _buckets = new();
 
+    // #9: per-IP NEW-connection budget (message flood was capped; connection
+    // churn — reload storms, hostile scripts — was not). Simple minute window.
+    private readonly int _connPerMinute;
+    private readonly ConcurrentDictionary<string, (int Count, DateTime Window)> _connWindows = new();
+
     public ThrottlingHubFilter(ILogger<ThrottlingHubFilter> logger,
         IConfiguration configuration)
     {
         _logger = logger;
         _perSecond = Math.Max(1, configuration.GetValue("Limits:HubMessagesPerSecond", 12));
         _burst = Math.Max(1, configuration.GetValue("Limits:HubMessageBurst", 40));
+        _connPerMinute = Math.Max(1, configuration.GetValue("Limits:NewConnectionsPerMinutePerIp", 30));
     }
 
     public async ValueTask<object?> InvokeMethodAsync(
@@ -59,6 +65,25 @@ internal sealed class ThrottlingHubFilter : IHubFilter
     public Task OnConnectedAsync(HubLifetimeContext context, Func<HubLifetimeContext, Task> next)
     {
         _buckets[context.Context.ConnectionId] = new Bucket(_burst, DateTime.UtcNow);
+
+        // #9: cap brand-new connections per remote IP per minute. Non-HTTP
+        // hosts (TestServer fakes without an HttpContext) skip the limiter.
+        var ip = context.Context.GetHttpContext()?.Connection.RemoteIpAddress?.ToString();
+        if (ip is not null)
+        {
+            var now = DateTime.UtcNow;
+            var entry = _connWindows.AddOrUpdate(
+                ip,
+                _ => (1, now),
+                (_, old) => now - old.Window > TimeSpan.FromMinutes(1) ? (1, now) : (old.Count + 1, old.Window));
+
+            if (entry.Count > _connPerMinute)
+            {
+                _logger.LogWarning("Connection rate exceeded from {Ip} ({Count}/min)", ip, entry.Count);
+                throw new HubException("Too many new connections — retry shortly.");
+            }
+        }
+
         return next(context);
     }
 
