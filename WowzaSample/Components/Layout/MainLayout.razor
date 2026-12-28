@@ -81,6 +81,13 @@
 
     // #16: safe accessor for window.appConfig values (no eval under CSP).
     window.getConfig = function (key) { return (window.appConfig || {})[key] ?? null; };
+
+    // #17: register the offline shell (harmless in non-secure/dev contexts).
+    if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+        addEventListener("load", () => {
+            navigator.serviceWorker.register("/sw.js").catch(() => { });
+        });
+    }
 </script>
 
 @* ToastContainer lives inside Home (client-rendered boundary, P16) so its

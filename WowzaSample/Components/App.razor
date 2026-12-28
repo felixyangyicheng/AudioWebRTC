@@ -5,6 +5,9 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    @* #17: PWA shell — installable + offline lobby fallback (see wwwroot/sw.js). *@
+    <link rel="manifest" href="manifest.webmanifest" />
+    <meta name="theme-color" content="#1b6ba8" />
     <base href="/" />
     @* Perf P13: bootstrap-icons subset (980-byte woff2, 6 glyphs) replaces the
        icomoon font (45 KB + 8 KB css) whose classes were never rendered.
