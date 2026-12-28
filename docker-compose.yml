@@ -1,0 +1,27 @@
+# #21: optional local backing services — `docker compose up -d` in the repo
+# root makes the FULL test surface reproducible offline:
+#   WEBRTC_REDIS_CONNECTION="localhost:6379,abortConnect=false" dotnet test WowzaSample.Tests
+#   CDR_POSTGRES_CONNECTION="Host=localhost;Database=postgres;Username=postgres" dotnet test WowzaSample.Tests
+#   E2E_ENABLED=1 SignalR__Redis="localhost:6379,abortConnect=false" dotnet test WowzaSample.Tests.E2E
+services:
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 10

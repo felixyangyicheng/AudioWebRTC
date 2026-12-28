@@ -101,6 +101,24 @@ E2E_ENABLED=1 dotnet test WowzaSample.Tests.E2E
 ```
 CI (`.github/workflows/ci.yml`) runs all of them, plus `dotnet format` gating and an app-boot smoke test.
 
+Want every Redis/Postgres-backed leg locally too? `docker compose up -d` (#21)
+starts redis:7 + postgres:17, and the env vars above light up each suite;
+`SignalR__Redis="localhost:6379,abortConnect=false" E2E_ENABLED=1 dotnet test WowzaSample.Tests.E2E`
+runs the browser flows against the DISTRIBUTED registry.
+
+## Operations
+
+- **Readiness**: `GET /health` (anonymous) reports the `cdr` sink always and
+  `redis-state` when `SignalR:Redis` is configured — `Unhealthy` answers 503 so
+  load balancers eject the node; `Degraded` (slow Redis / dead recording sink)
+  still serves traffic.
+- **Counters (#24)**: the hub emits a `WowzaWebRTC.Signaling` `Meter`
+  (`signaling.joins`, `signaling.calls.started|ended`, `signaling.calls.mesh-joins`,
+  `signaling.rejections`) — watch with `dotnet-counters monitor -p <pid>`, or
+  hook any `MeterListener`/OTLP sidecar; no exporter package is bundled by design.
+- **Logs**: every hub invocation runs inside a `ConnectionId` log scope (N8) and
+  destroyed calls log a one-line CDR summary at Information.
+
 ## Key Features
 
 - **Audio-only** one-to-one calls via WebRTC
