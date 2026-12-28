@@ -32,6 +32,10 @@ public class UserListBroadcasterTests
             .Setup(p => p.userBusy(It.IsAny<string>(), It.IsAny<bool>()))
             .Callback<string, bool>((id, busy) => sent.Add($"busy:{id}:{busy}"))
             .Returns(Task.CompletedTask);
+        allProxy // #4: periodic FULL resync frames (per room group)
+            .Setup(p => p.updateUserList(It.IsAny<List<User>>()))
+            .Callback<List<User>>(l => sent.Add($"full:{l.Count}"))
+            .Returns(Task.CompletedTask);
 
         var clientsMock = new Mock<IHubClients<IWebRTCHub>>();
         clientsMock.Setup(c => c.All).Returns(allProxy.Object);
@@ -131,6 +135,29 @@ public class UserListBroadcasterTests
 
             Assert.Single(sent);
             Assert.Contains("joined:conn-b", sent);
+        }
+    }
+
+    [Fact]
+    public async Task PeriodicFullResync_ReplacesDeltasOnceWindowElapses()
+    {
+        var (broadcaster, registry, sent) = Create();
+        broadcaster.FullSyncEvery = TimeSpan.FromMilliseconds(150);
+        using (broadcaster)
+        {
+            registry.AddUser(new User { Username = "Alice", ConnectionId = "conn-a" });
+            broadcaster.NotifyChanged();
+            await WaitForBroadcastAsync(); // ~100 ms after ctor: still a delta
+            Assert.DoesNotContain(sent, s => s.StartsWith("full:"));
+            sent.Clear();
+
+            await Task.Delay(150);
+            registry.AddUser(new User { Username = "Bob", ConnectionId = "conn-b" });
+            broadcaster.NotifyChanged();
+            await WaitForBroadcastAsync(); // window elapsed: #4 FULL frame instead
+
+            Assert.Contains("full:2", sent);
+            Assert.DoesNotContain("joined:conn-b", sent);
         }
     }
 }

@@ -31,6 +31,14 @@ internal sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
 {
     private const int CoalesceWindowMs = 100;
 
+    // #4: deltas are computed against THIS instance's broadcast baseline; a
+    // multi-instance deployment (or Redis TTL expiries nobody observed) can
+    // therefore drift (ghost rows). A periodic per-room FULL frame bounds the
+    // staleness — joiners are already self-healed by their authoritative
+    // snapshot, this heals everyone else.
+    internal TimeSpan FullSyncEvery { get; set; } = TimeSpan.FromMinutes(5);
+    private DateTime _lastFullUtc = DateTime.UtcNow; // baseline fresh at startup
+
     private readonly IHubContext<WebRTCHub, IWebRTCHub> _hubContext;
     private readonly ICallRegistry _registry;
     private readonly Lock _gate = new();
@@ -70,28 +78,43 @@ internal sealed class UserListBroadcaster : IUserListBroadcaster, IDisposable
         try
         {
             var current = await _registry.GetUserListSnapshotAsync();
-            var (joined, left, busy) = Diff(_previous, current);
+
+            if (DateTime.UtcNow - _lastFullUtc >= FullSyncEvery)
+            {
+                // #4: per-room FULL resync heals any missed left/busy deltas.
+                _lastFullUtc = DateTime.UtcNow;
+                foreach (var room in current.GroupBy(u => u.Room))
+                {
+                    await _hubContext.Clients.Group(room.Key)
+                        .updateUserList([.. room.Select(u => u.ToWire())]);
+                }
+            }
+            else
+            {
+                var (joined, left, busy) = Diff(_previous, current);
+
+                // N9: every delta goes only to the affected user's room group.
+                foreach (var user in joined)
+                {
+                    // Idempotent on the client (upsert): fresh joiners may also
+                    // receive their own delta right after their full sync.
+                    // C14: ToWire() — the snapshot entries are LIVE registry
+                    // instances; SignalR serializes after our lock is gone.
+                    await _hubContext.Clients.Group(user.Room).userJoined(user.ToWire());
+                }
+
+                foreach (var (connectionId, room) in left)
+                {
+                    await _hubContext.Clients.Group(room).userLeft(connectionId);
+                }
+
+                foreach (var (connectionId, inCall, room) in busy)
+                {
+                    await _hubContext.Clients.Group(room).userBusy(connectionId, inCall);
+                }
+            }
+
             _previous = current.ToDictionary(u => u.ConnectionId, u => (u.InCall, u.Room));
-
-            // N9: every delta goes only to the affected user's room group.
-            foreach (var user in joined)
-            {
-                // Idempotent on the client (upsert): fresh joiners may also
-                // receive their own delta right after their full sync.
-                // C14: ToWire() — the snapshot entries are LIVE registry
-                // instances; SignalR serializes after our lock is gone.
-                await _hubContext.Clients.Group(user.Room).userJoined(user.ToWire());
-            }
-
-            foreach (var (connectionId, room) in left)
-            {
-                await _hubContext.Clients.Group(room).userLeft(connectionId);
-            }
-
-            foreach (var (connectionId, inCall, room) in busy)
-            {
-                await _hubContext.Clients.Group(room).userBusy(connectionId, inCall);
-            }
         }
         catch
         {
