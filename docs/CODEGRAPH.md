@@ -341,7 +341,30 @@ SDP 协商现遵循 **perfect negotiation**：bridge 在 `onnegotiationneeded` �
 | F13 | 浏览器 SignalR UMD 3.1.31 → **11.0.0**（msgpack5.min.js 删除，协议 bundle 自带解析器）；真实浏览器 E2E 验证 |
 | F14 | 死代码清除：桥 `createOffer/createAnswer/chatReady/isMuted/whipActive/isSharing` 导出、`state.initiating`；C# `IsMutedAsync/WhipActiveAsync/IsSharingAsync`（`OnWhipStopped` 事件取代状态轮询）|
 
-当前测试基线：**159** unit/component（xUnit+Moq+bUnit）+ **7** 集成（C13/G11 WebApplicationFactory，无浏览器）+ **4** 浏览器 E2E（真实 Chromium：1:1 全流程含 MessagePack 与 WHIP 未配置路径、三人 mesh 部分挂断、N9 房间隔离、N7 历史 reload）。
+当前测试基线：**168** unit/component（xUnit+Moq+bUnit）+ **7** 集成（C13/G11 WebApplicationFactory，无浏览器）+ **7** 浏览器 E2E（真实 Chromium：1:1 全流程、三人 mesh、N9 房间隔离、N7 历史 reload、#16 预填/房间 datalist + 离开大厅重进、#19 TURN REST（CI turn-rest 腿）、#20 通话中服务端重启恢复）。本地一键全腿：`docker compose up -d`（#21）。
+
+## 16. 第三轮：热路径 + 产品化（R 系列，2026-12-28）
+
+| # | 项 → 处置 |
+|---|---|
+| R1(#1/#2) | SendSignal 中继 5-6 次存储往返 → 单次 `RelayCheckAsync`（内存单锁；Redis 单 Lua：双 presence + 同话校验 + 30 s NX 门控的 TTL touch）|
+| R2(#3) | 全部 Lua 走 EVALSHA（EvalAsync 包装：EVAL 首跑 + 后台 ScriptLoad 暖摘要；NOSCRIPT 回退一次 + 重暖）|
+| R3(#4) | 广播器多实例漂移封顶：每 5 min（FullSyncEvery）改发每房间全量 updateUserList，治愈 left/busy 幽灵 |
+| R4(#5) | 大厅列表渲染封顶 200 行（计数仍真实）|
+| R5(#6/#7) | Permissions-Policy + Referrer-Policy 每响应下发；auth cookie SameSite 成为部署键（None ⇒ 强制 Secure），README 记录跨站 WS 不带 Lax cookie 的坑 |
+| R6(#8) | script-src 弃 unsafe-inline → 每请求 CSP nonce（128-bit hex，base64 '+' 会被 Razor 属性编码的事实被修掉）|
+| R7(#9) | 每 IP 每分钟新建连接限额（HubException 拒接；非 HTTP 宿主跳过）|
+| R8(#10) | 优雅停机广播 serverShuttingDown → 客户端诚实显示"服务器更新中"（IWebRTCHub/桥/session 三层）|
+| R9(#11) | 音量计：本地麦 + 每入腿 AnalyserNode（不接 destination 防回声），随 peerStatsAll 单次互操作回传 {mic, entries[…level]} |
+| R10(#12) | typing 指示：0x1E 前缀控制帧走 chat 通道（不入转录、不排队）；NotifyTyping 2 s 节流全员广播 |
+| R11(#13) | CDR `quality` 列（双实现 ADD COLUMN 原位迁移）；挂断携带可选质量摘要（legs/avgRtt/maxLoss/avgKbps），SignalR 可选参数兼容旧桥 |
+| R12(#14) | getUserMedia 错误分型（NotAllowed/NotFound/NotReadable/Overconstrained/Security 人话文案）|
+| R13(#15) | 全局快捷键 M/H（桥 document keydown，跳过输入焦点/修饰键 → session 状态守卫）|
+| R14(#16) | 登录账号预填显示名（不覆盖已输入）+ `GET /api/rooms`（认证）驱动房间 datalist 提示 |
+| R15(#17) | 最小 PWA：manifest + 版本化 SW（导航 network-first、静态 cache-first、/Hubs|/api|/account 不缓存）|
+| R16(#18-#20) | E2E +3：离开大厅重进（E26 真实浏览器回归）、turn-rest CI 腿（凭据形状断言）、通话中杀进程重启 → 重新登录全流程恢复（DP 键轮换致旧 cookie 失效路径）|
+| R17(#21/#23-#25) | docker-compose（redis+postgres）、CI cache/concurrency/timeout、运维 README（readiness/counters/日志）、CHANGELOG.md |
+| R18(#26) | CallSession 拆分：TimeoutGuard（双闹钟）+ QualityMonitor（5 s 轮询循环）——行为不变、168 测全绿 |
 
 ## 15. 第二轮审查修复（G 系列，2026-12-27）
 
