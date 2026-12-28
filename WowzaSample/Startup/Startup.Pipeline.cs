@@ -25,9 +25,19 @@ internal static partial class AppConfiguration
         app.Use(async (http, next) =>
         {
             var host = http.Request.Host.ToString();
+
+            // #8: the one inline script in the shell (window.appConfig, rendered
+            // by MainLayout) runs under a per-request NONCE instead of blanket
+            // 'unsafe-inline' for scripts — a injected <script> now needs either
+            // the nonce or an exact hash to execute. MainLayout reads the nonce
+            // from HttpContext.Items.
+            var nonce = Convert.ToBase64String(
+                System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
+            http.Items["csp-nonce"] = nonce;
+
             http.Response.Headers.ContentSecurityPolicy =
                 "default-src 'self'; " +
-                "script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'; " +
+                $"script-src 'self' 'wasm-unsafe-eval' 'nonce-{nonce}'; " +
                 "style-src 'self' 'unsafe-inline'; " +
                 "img-src 'self' data:; " +
                 "font-src 'self' data:; " +

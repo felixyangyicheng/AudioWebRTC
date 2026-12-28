@@ -60,15 +60,29 @@ public class WebApiTests : IClassFixture<AppFactory>
     }
 
     [Fact]
-    public async Task Csp_PinsWebSocketsToTheServingHost()
+    public async Task Csp_PinsWebSockets_AndRunsAppConfigOnANonce()
     {
         var res = await NoRedirect.GetAsync("/login");
         var csp = res.Headers.GetValues("Content-Security-Policy").Single();
+        var html = await res.Content.ReadAsStringAsync();
 
         Assert.Contains("connect-src 'self' ws://", csp);
         Assert.DoesNotContain("ws: wss:", csp); // bare scheme wildcards re-opened exfiltration
 
-        // #6: capability + referrer headers ship on every response.
+        // #8: scripts are nonce-gated, not unsafe-inline; the shell's inline
+        // appConfig block must carry the SAME nonce the header declares.
+        var headerNonce = System.Text.RegularExpressions.Regex
+            .Match(csp, "nonce-([A-Za-z0-9+/=]+)").Groups[1].Value;
+        Assert.NotEmpty(headerNonce);
+        Assert.DoesNotContain("script-src 'self' 'wasm-unsafe-eval' 'unsafe-inline'", csp);
+        // the appConfig inline block (first <script> in the doc is blazor.web.js)
+        var cfgIdx = html.IndexOf("window.appConfig", StringComparison.Ordinal);
+        Assert.True(cfgIdx > 0, "appConfig block missing");
+        var tagStart = html.LastIndexOf("<script", cfgIdx, StringComparison.Ordinal);
+        var tag = html[tagStart..html.IndexOf('>', tagStart, StringComparison.Ordinal)];
+        Assert.Contains($"nonce=\"{headerNonce}\"", tag);
+
+        // #6: capability and referrer headers ship on every response.
         Assert.Equal(
             "camera=(), microphone=(self), display-capture=(self), autoplay=(self), geolocation=(), fullscreen=(self)",
             string.Join(",", res.Headers.GetValues("Permissions-Policy")));

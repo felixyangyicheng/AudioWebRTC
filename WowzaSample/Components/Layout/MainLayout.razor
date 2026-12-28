@@ -47,7 +47,9 @@
    N11: when Turn:ApiKey is set, turnApi points at the ephemeral-credential REST
    endpoint and the static block is superseded. Placeholder demo values are
    dropped (an unresolvable turn: entry only slows ICE gathering). *@
-<script>
+@* #8: the shell's ONLY inline script runs under the per-request CSP nonce
+   minted by the pipeline middleware (script-src no longer has unsafe-inline). *@
+<script nonce="@Nonce">
     window.appConfig = {
         turnServer: @((MarkupString)TurnJson),
         // Set true to bundle ICE candidates inside the SDP (fewer hub
@@ -71,6 +73,10 @@
 
 @code {
     private string Account => HttpAccessor.HttpContext?.User.Identity?.Name ?? "";
+
+    // #8: set by the CSP middleware for THIS request (SSR — the layout always
+    // runs inside a real HttpContext).
+    private string Nonce => HttpAccessor.HttpContext?.Items["csp-nonce"] as string ?? "";
 
     // Static TURN creds + the REST endpoint are only exposed to signed-in
     // visitors (the WASM lobby, where they are actually consumed).
