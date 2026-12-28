@@ -32,7 +32,7 @@
 <div class="row-fluid">
     <div class="span3">
         <div class="well action-well">
-            <div>Call Status: <strong>@Session.StatusText</strong></div>
+            <div>@(UiText.T("ui_call_status")) <strong>@Session.StatusText</strong></div>
             @if (Session.Phase == CallPhase.InCall)
             {
                 <CallTimer Visible="true" StartUtc="Session.CallStartUtc" />
@@ -41,7 +41,7 @@
             {
                 <button class="btn @(Session.Muted ? "btn-warning" : "btn-default")" @onclick="Session.ToggleMuteAsync">
                     <i class="bi @(Session.Muted ? "bi-mic-mute-fill" : "bi-mic")"></i>
-                    @(Session.Muted ? "Unmute" : "Mute")
+                    @(Session.Muted ? UiText.T("ui_unmute") : UiText.T("ui_mute"))
                 </button>
                 @* #11: local mic meter — confirms the mic really carries voice
                    (also when muted: the bar flatlines only if muted or silent). *@
@@ -51,7 +51,7 @@
             }
             <button class="btn btn-danger" @onclick="Session.HangUpAsync"
                     disabled="@(Session.Phase == CallPhase.Idle)">
-                <i class="bi bi-telephone-x-fill"></i> Hang Up
+                <i class="bi bi-telephone-x-fill"></i> @(UiText.T("ui_hangup"))
             </button>
 
             @* W1: push the mic to Wowza via WHIP while in a call. *@
@@ -59,13 +59,13 @@
             {
                 <button class="btn @(Session.PublishingToWowza ? "btn-primary" : "btn-default")"
                         @onclick="Session.ToggleWowzaPublishAsync">
-                    @(Session.PublishingToWowza ? "Stop Wowza Publish" : "Publish to Wowza")
+                    @(Session.PublishingToWowza ? UiText.T("ui_wowza_stop") : UiText.T("ui_wowza"))
                 </button>
 
                 @* N10: share my display to every live leg. *@
                 <button class="btn @(Session.Sharing ? "btn-info" : "btn-default")"
                         @onclick="Session.ToggleShareAsync">
-                    @(Session.Sharing ? "Stop Sharing" : "Share Screen")
+                    @(Session.Sharing ? UiText.T("ui_share_stop") : UiText.T("ui_share"))
                 </button>
             }
         </div>
@@ -76,7 +76,7 @@
                 <div class="status-section">
                     <div class="status-row">
                         <span class="status-dot @(Session.RtcConnected ? "green" : "yellow")"></span>
-                        WebRTC: @(Session.RtcConnected ? "Connected" : "Connecting...")
+                        @(UiText.T("ui_webrtc")) @(Session.RtcConnected ? UiText.T("ui_webrtc_up") : UiText.T("ui_webrtc_pending"))
                     </div>
                     @* N6: live per-leg quality (RTT / loss / bitrate), 5 s cadence. *@
                     @foreach (var q in Session.Quality)
@@ -84,7 +84,7 @@
                         var name = Session.Partners.FirstOrDefault(p => p.ConnectionId == q.PartnerId)?.Username ?? q.PartnerId;
                         <div class="status-row quality-row">
                             <span class="status-dot @(q.RttMs is null or < 150 ? "green" : q.RttMs < 400 ? "yellow" : "red")"></span>
-                            @name: @(q.RttMs is null ? "measuring…" : $"{q.RttMs} ms") · @q.LossPct.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)% loss · @q.Kbps kbps · @q.JitterMs ms jitter
+                            @name: @(q.RttMs is null ? UiText.T("ui_measuring") : $"{q.RttMs} ms") · @q.LossPct.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)% @(UiText.T("ui_loss")) · @q.Kbps kbps · @(UiText.T("ui_jitter"))
                             @* #11: inbound level meter for this leg *@
                             <span class="level-bar level-bar-inline" role="meter" aria-label="@($"Audio level {name}")">
                                 <span class="level-fill" style="width:@((int)(q.Level * 100))%"></span>
@@ -96,14 +96,14 @@
         }
 
         <div class="well user-list">
-            <h5>Room @Session.Room — Online Users <small>(@Session.Users.Count)</small></h5>
+            <h5>@(UiText.F("ui_online_users", Session.Room)) <small>(@Session.Users.Count)</small></h5>
             @if (Session.Transport != TransportState.Connected)
             {
-                <p class="text-muted">Waiting for connection...</p>
+                <p class="text-muted">@(UiText.T("ui_waiting"))</p>
             }
             else if (Session.Users.Count <= 1)
             {
-                <p class="text-muted">No other users online</p>
+                <p class="text-muted">@(UiText.T("ui_no_others"))</p>
             }
             else
             {
@@ -116,12 +116,12 @@
                         <li @key="user.ConnectionId" class="user-item @(isMe ? "me" : "")">
                             @* A2: real button semantics — keyboard users can dial too. *@
                             <button type="button" class="user-item-btn" disabled="@(isMe || Session.Phase != CallPhase.Idle)"
-                                    aria-label="@($"Call {user.Username}")"
+                                    aria-label="@(UiText.F("ui_call_aria", user.Username))"
                                     @onclick="() => Session.CallAsync(user)">
                                 <i class="bi @(isMe || !user.InCall ? "bi-person-fill" : "bi-people-fill")" aria-hidden="true"></i>
                                 @user.Username
                                 <span class="badge @(user.InCall ? "badge-warning" : "badge-success")">
-                                    @(isMe ? "Me" : (user.InCall ? "In Call" : "Available"))
+                                    @(isMe ? UiText.T("ui_me") : (user.InCall ? UiText.T("ui_incall") : UiText.T("ui_available")))
                                 </span>
                             </button>
                         </li>
@@ -129,7 +129,7 @@
                     @if (Session.Users.Count > VisibleUserCap)
                     {
                         <li class="text-muted" style="padding:6px 10px;">
-                            +@(Session.Users.Count - VisibleUserCap) more users (dial them from a quieter room)
+                            @(UiText.F("ui_more_users", Session.Users.Count - VisibleUserCap))
                         </li>
                     }
                 </ul>
@@ -138,14 +138,14 @@
 
         <div class="well conn-type">
             <button type="button" class="btn btn-dark">
-                Connection Type <span class="badge badge-secondary">Audio</span>
+                @(UiText.T("ui_conn_type")) <span class="badge badge-secondary">@(UiText.T("ui_audio"))</span>
             </button>
             @* E26: explicit lobby exit (hub-side removal happens through the
                connection close; the mic is released, the prompt returns). *@
             <button type="button" class="btn" @onclick="LeaveLobbyClicked"
                     disabled="@(Session.Transport != TransportState.Connected)"
                     aria-label="Leave lobby">
-                Leave Lobby
+                @(UiText.T("ui_leave"))
             </button>
         </div>
 
@@ -153,7 +153,7 @@
         @if (Session.RecentCalls.Count > 0)
         {
             <div class="well recent-calls">
-                <h5>Recent Calls</h5>
+                <h5>@(UiText.T("ui_recent"))</h5>
                 <ul class="nav nav-list">
                     @foreach (var call in Session.RecentCalls)
                     {
@@ -170,7 +170,7 @@
         @if (_chatHistory.Count > 0)
         {
             <div class="well chat-history">
-                <h5>Chat History <small>(this browser)</small></h5>
+                <h5>@(UiText.T("ui_chat_history")) <small>@(UiText.T("ui_this_browser"))</small></h5>
                 <div class="chat-log">
                     @foreach (var line in _chatHistory.TakeLast(30))
                     {
@@ -203,7 +203,7 @@
         @if (Session.Phase == CallPhase.InCall)
         {
             <div class="well chat-panel">
-                <h5>Chat</h5>
+                <h5>@(UiText.T("ui_chat"))</h5>
                 <div class="chat-log" role="log" aria-live="polite">
                     @foreach (var line in Session.Chat)
                     {
@@ -217,15 +217,15 @@
                 </div>
                 <div class="chat-input">
                     <input type="text" class="form-control" @bind="_chatText" @bind:event="oninput"
-                           placeholder="Type a message…" maxlength="400" @onkeydown="OnChatKey"
+                           placeholder="@(UiText.T("ui_chat_placeholder"))" maxlength="400" @onkeydown="OnChatKey"
                            @onkeyup="OnChatKeyUp"
                            aria-label="Chat message" />
                     <button class="btn btn-primary" @onclick="SendChatClicked"
-                            disabled="@string.IsNullOrWhiteSpace(_chatText)">Send</button>
+                            disabled="@string.IsNullOrWhiteSpace(_chatText)">@(UiText.T("ui_send"))</button>
                 </div>
                 @if (Session.TypingPartner is { } typing)
                 {
-                    <div class="typing-hint"><em>@typing is typing…</em></div>
+                    <div class="typing-hint"><em>@typing @(UiText.T("ui_typing"))</em></div>
                 }
             </div>
         }

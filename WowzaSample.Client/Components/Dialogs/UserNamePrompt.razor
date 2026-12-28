@@ -10,15 +10,15 @@
         <div class="modal-dialog" style="margin-top:15%;">
             <div class="modal-content">
                 <div class="modal-header">
-                    <h4 id="name-prompt-title">Welcome to WebRTC Audio Caller</h4>
+                    <h4 id="name-prompt-title">@UiText.T("dlg_welcome")</h4>
                 </div>
                 <div class="modal-body">
-                    <p>Please enter your name to join:</p>
+                    <p>@UiText.T("dlg_enter_name")</p>
                     <input type="text" class="form-control" @bind-value="_username"
-                           @bind-value:event="oninput" placeholder="Your name" maxlength="32"
+                           @bind-value:event="oninput" placeholder="@(UiText.T("dlg_your_name"))" maxlength="32"
                            @onkeydown="OnKeyDown" autofocus />
                     @* N9: lobby room (default Main). *@
-                    <label for="room-input" style="margin-top:10px;">Room</label>
+                    <label for="room-input" style="margin-top:10px;">@UiText.T("ui_room")</label>
                     @* #16: free text + datalist of live rooms (hint, not a leash). *@
                     <input id="room-input" type="text" class="form-control" @bind="_room"
                            maxlength="32" placeholder="Main" list="room-options" />
@@ -31,7 +31,7 @@
                 </div>
                 <div class="modal-footer">
                     <button class="btn btn-primary" @onclick="Submit" disabled="@string.IsNullOrWhiteSpace(_username)">
-                        Join
+                        @UiText.T("dlg_join")
                     </button>
                 </div>
             </div>

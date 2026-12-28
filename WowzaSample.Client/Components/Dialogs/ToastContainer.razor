@@ -8,7 +8,7 @@
     {
         <div class="toast-item @toast.Type.ToString().ToLowerInvariant()">
             <span class="toast-text">@toast.Text</span>
-            <button type="button" class="toast-close" aria-label="Dismiss notification"
+            <button type="button" class="toast-close" aria-label="@(UiText.T("ui_dismiss"))"
                     @onclick="() => Dismiss(toast)">×</button>
         </div>
     }

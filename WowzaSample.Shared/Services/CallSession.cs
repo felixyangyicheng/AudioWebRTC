@@ -58,7 +58,7 @@ public sealed class CallSession : IAsyncDisposable
 
     public IReadOnlyList<User> Users { get; private set; } = [];
     public TransportState Transport { get; private set; } = TransportState.Initializing;
-    public string TransportMessage { get; private set; } = "Initializing...";
+    public string TransportMessage { get; private set; } = UiText.T("transport_init");
     public CallPhase Phase { get; private set; } = CallPhase.Idle;
     // M2: mesh-aware — a call may hold several partners; Partner exposes the
     // first for the 1:1 UI affordances (timer/status labels).
@@ -98,10 +98,10 @@ public sealed class CallSession : IAsyncDisposable
 
     public string StatusText => Phase switch
     {
-        CallPhase.Calling => $"Calling {Partner?.Username}...",
-        CallPhase.InCall => "In Call",
-        _ when Transport == TransportState.Disconnected => "Disconnected",
-        _ => "Idle",
+        CallPhase.Calling => UiText.F("status_calling", Partner?.Username),
+        CallPhase.InCall => UiText.T("status_incall"),
+        _ when Transport == TransportState.Disconnected => UiText.T("status_disconnected"),
+        _ => UiText.T("status_idle"),
     };
 
     // ── UI events ──
@@ -126,14 +126,14 @@ public sealed class CallSession : IAsyncDisposable
             await _media.InitializeAsync();
             var deviceLabel = await _media.GetUserMediaAsync();
             _micLive = true;
-            _toast.ShowSuccess($"Microphone ready: {deviceLabel}");
+            _toast.ShowSuccess(UiText.F("mic_ready", deviceLabel));
 
-            SetTransport(TransportState.Initializing, "Connecting to signaling server...");
+            SetTransport(TransportState.Initializing, UiText.T("connecting_signaling"));
             WireSignalingEvents();
             Room = string.IsNullOrWhiteSpace(room) ? "Main" : room.Trim();
             await _signaling.StartAsync(hubUrl, username, Room);
 
-            SetTransport(TransportState.Connected, $"Connected as {username}");
+            SetTransport(TransportState.Connected, UiText.F("connected_as", username));
             Phase = CallPhase.Idle;
             Notify();
 
@@ -151,8 +151,8 @@ public sealed class CallSession : IAsyncDisposable
         }
         catch (Exception ex)
         {
-            SetTransport(TransportState.Disconnected, $"Connection failed: {ex.Message}");
-            _toast.ShowError($"Failed to connect: {ex.Message}");
+            SetTransport(TransportState.Disconnected, UiText.F("connect_failed", ex.Message));
+            _toast.ShowError(UiText.F("connect_failed", ex.Message));
             StartFailed?.Invoke();
         }
     }
@@ -283,7 +283,7 @@ public sealed class CallSession : IAsyncDisposable
         await _signaling.LeaveAsync();
         await ReleaseMicAsync();
         ResetCallState();
-        SetTransport(TransportState.Disconnected, "Left the lobby.");
+        SetTransport(TransportState.Disconnected, UiText.T("left_lobby"));
         Notify();
     }
 
@@ -297,14 +297,14 @@ public sealed class CallSession : IAsyncDisposable
             {
                 await _media.WhipStopAsync();
                 PublishingToWowza = false;
-                _toast.ShowInfo("Stopped publishing to Wowza.");
+                _toast.ShowInfo(UiText.T("wowza_stop"));
             }
             else
             {
                 if (await _media.WhipPublishAsync())
                 {
                     PublishingToWowza = true;
-                    _toast.ShowSuccess("Publishing to Wowza (WHIP).");
+                    _toast.ShowSuccess(UiText.T("wowza_start"));
                 }
             }
         }
@@ -326,18 +326,18 @@ public sealed class CallSession : IAsyncDisposable
             {
                 await _media.StopShareAsync();
                 Sharing = false;
-                _toast.ShowInfo("Stopped sharing your screen.");
+                _toast.ShowInfo(UiText.T("share_stop"));
             }
             else
             {
                 if (await _media.StartShareAsync())
                 {
                     Sharing = true;
-                    _toast.ShowSuccess("Sharing your screen with everyone in the call.");
+                    _toast.ShowSuccess(UiText.T("share_start"));
                 }
                 else
                 {
-                    _toast.ShowError("Screen share was cancelled or denied.");
+                    _toast.ShowError(UiText.T("share_denied"));
                 }
             }
         }
@@ -390,17 +390,17 @@ public sealed class CallSession : IAsyncDisposable
         _signaling.OnCallDeclined += OnCallDeclinedAsync;
         _signaling.OnCallEnded += OnCallEndedAsync;
         _signaling.OnSignalReceived += OnSignalReceivedAsync;
-        _signaling.OnReconnecting += _ => { OnTransportLost("Connection lost. Reconnecting...", TransportState.Reconnecting); return Task.CompletedTask; };
+        _signaling.OnReconnecting += _ => { OnTransportLost(UiText.T("connection_lost"), TransportState.Reconnecting); return Task.CompletedTask; };
         _signaling.OnReconnected += OnReconnectedAsync;
         // #10: honest UI while the announced restart + R4 cold-reconnect plays out.
         _signaling.OnServerShutdown += reason =>
         {
-            SetTransport(TransportState.Reconnecting, "Server is updating — reconnecting…");
+            SetTransport(TransportState.Reconnecting, UiText.T("server_updating"));
             _toast.ShowWarning(reason);
             return Task.CompletedTask;
         };
         _signaling.OnDisconnected += async _ =>
-            await OnTransportLostAsync("Disconnected from signaling server.", TransportState.Disconnected);
+            await OnTransportLostAsync(UiText.T("disconnected"), TransportState.Disconnected);
 
         _media.OnIceCandidate += async (partnerId, candidateJson) =>
         {
@@ -436,7 +436,7 @@ public sealed class CallSession : IAsyncDisposable
             if (PublishingToWowza)
             {
                 PublishingToWowza = false;
-                _toast.ShowWarning("Wowza publish was interrupted (media path failed).");
+                _toast.ShowWarning(UiText.T("wowza_dropped"));
                 Notify();
             }
         };
@@ -473,12 +473,12 @@ public sealed class CallSession : IAsyncDisposable
                     if (Partners.Count >= 2)
                     {
                         Partners = Partners.Where(p => p.ConnectionId != partnerId).ToList();
-                        _toast.ShowWarning($"Lost {lost.Username} ({state}).");
+                        _toast.ShowWarning(UiText.F("peer_lost", lost.Username, state));
                         Notify();
                     }
                     else
                     {
-                        _toast.ShowWarning($"Call to {lost.Username} was lost ({state}).");
+                        _toast.ShowWarning(UiText.F("call_lost", lost.Username, state));
                         await HangUpAsync();
                     }
                 }
@@ -534,7 +534,7 @@ public sealed class CallSession : IAsyncDisposable
 
         if (accepted == 0)
         {
-            _toast.ShowWarning("No chat channel is open for this call yet — message not sent.");
+            _toast.ShowWarning(UiText.T("chat_no_channel"));
             return;
         }
 
@@ -752,8 +752,8 @@ public sealed class CallSession : IAsyncDisposable
 
     private async Task OnReconnectedAsync(string connectionId)
     {
-        SetTransport(TransportState.Connected, "Reconnected!");
-        _toast.ShowSuccess("Reconnected to signaling server!");
+        SetTransport(TransportState.Connected, UiText.T("reconnected"));
+        _toast.ShowSuccess(UiText.T("reconnected"));
 
         // Re-join the hub to restore correct user list state
         await _signaling.RejoinAsync();
@@ -830,12 +830,12 @@ public sealed class CallSession : IAsyncDisposable
         {
             var label = await _media.GetUserMediaAsync();
             _micLive = true;
-            _toast.ShowSuccess($"Microphone ready: {label}");
+            _toast.ShowSuccess(UiText.F("mic_ready", label));
             return true;
         }
         catch (Exception ex)
         {
-            _toast.ShowError($"Microphone unavailable: {ex.Message}");
+            _toast.ShowError(UiText.F("mic_unavailable", ex.Message));
             return false;
         }
     }
@@ -870,7 +870,7 @@ public sealed class CallSession : IAsyncDisposable
     {
         if (Phase == CallPhase.Calling)
         {
-            _toast.ShowWarning($"{Partner?.Username} did not answer.");
+            _toast.ShowWarning(UiText.F("no_answer", Partner?.Username));
             await HangUpAsync();
         }
     });
@@ -881,7 +881,7 @@ public sealed class CallSession : IAsyncDisposable
     {
         if (_incomingCaller is { } caller)
         {
-            _toast.ShowWarning($"Incoming call from {caller.Username} timed out — auto-declined.");
+            _toast.ShowWarning(UiText.F("incoming_timeout", caller.Username));
             await DeclineIncomingAsync();
         }
     });

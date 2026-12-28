@@ -66,7 +66,9 @@
         // exist and the 20 s Touch heartbeat means anything.
         distributed: @((MarkupString)JsonSerializer.Serialize(Distributed)),
         // #16: the signed-in ACCOUNT (join prompt pre-fill; display names stay free text)
-        account: @((MarkupString)JsonSerializer.Serialize(Account))
+        account: @((MarkupString)JsonSerializer.Serialize(Account)),
+        // R4 i18n: Ui:Language, or the browser's Accept-Language when unset/auto
+        lang: @((MarkupString)JsonSerializer.Serialize(Lang))
     };
 
     // #16: room discovery for the join prompt (authenticated JSON list).
@@ -95,6 +97,10 @@
 
 @code {
     private string Account => HttpAccessor.HttpContext?.User.Identity?.Name ?? "";
+
+    private string Lang => WowzaSample.Services.UiText.Normalize(
+        Config["Ui:Language"],
+        HttpAccessor.HttpContext?.Request.Headers["Accept-Language"].ToString());
 
     // #8: set by the CSP middleware for THIS request (SSR — the layout always
     // runs inside a real HttpContext).

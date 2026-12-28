@@ -7,6 +7,11 @@ internal static partial class AppConfiguration
 {
     public static WebApplicationBuilder AddAppState(this WebApplicationBuilder builder)
     {
+        // R4 i18n: server-process default (the WASM client re-sets it per
+        // browser from appConfig.lang; SSR chrome uses this).
+        WowzaSample.Services.UiText.Lang =
+            WowzaSample.Services.UiText.Normalize(builder.Configuration["Ui:Language"]);
+
         // Hub state store (users / calls / offers). In-process by default;
         // when the Redis connection string (config key "SignalR:Redis") is
         // present, use the distributed registry so multiple app instances
