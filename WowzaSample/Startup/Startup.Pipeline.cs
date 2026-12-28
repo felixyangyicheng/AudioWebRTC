@@ -48,6 +48,14 @@ internal static partial class AppConfiguration
                 "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
             http.Response.Headers["Permissions-Policy"] = PermissionsPolicy; // #6
             http.Response.Headers["Referrer-Policy"] = "same-origin";        // #6
+            // R4-COOP/COEP: isolate the document (window.open/opener) and make
+            // the browser ENFORCE the CSP's cross-origin rules (COEP
+            // require-corp: every subresource must be same-origin or opted in —
+            // this app loads only same-origin + data: assets, so it is free
+            // isolation; .NET WASM even upgrades to crossOriginIsolated).
+            http.Response.Headers["Cross-Origin-Opener-Policy"] = "same-origin";
+            http.Response.Headers["Cross-Origin-Embedder-Policy"] = "require-corp";
+            http.Response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
             await next();
         });
 

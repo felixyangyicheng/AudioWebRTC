@@ -87,6 +87,11 @@ public class WebApiTests : IClassFixture<AppFactory>
             "camera=(), microphone=(self), display-capture=(self), autoplay=(self), geolocation=(), fullscreen=(self)",
             string.Join(",", res.Headers.GetValues("Permissions-Policy")));
         Assert.Equal("same-origin", string.Join(",", res.Headers.GetValues("Referrer-Policy")));
+
+        // R4: origin-isolation trio (all assets here are same-origin/data:)
+        Assert.Equal("same-origin", string.Join(",", res.Headers.GetValues("Cross-Origin-Opener-Policy")));
+        Assert.Equal("require-corp", string.Join(",", res.Headers.GetValues("Cross-Origin-Embedder-Policy")));
+        Assert.Equal("same-origin", string.Join(",", res.Headers.GetValues("Cross-Origin-Resource-Policy")));
     }
 
     [Fact]
