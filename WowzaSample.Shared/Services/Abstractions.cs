@@ -95,6 +95,10 @@ public interface IMediaBridge : IAsyncDisposable
     /// channel); false when the channel is not open.</summary>
     Task<bool> SendTypingAsync(string partnerId);
 
+    /// <summary>R4 E2EE: per-leg encryption engaged/released (bridge-side
+    /// ECDH+AES-GCM handshake over the DataChannel itself).</summary>
+    event Action<string, bool>? OnChatCrypto;
+
     /// <summary>Set the browser tab title (used for incoming-call flashing).</summary>
     Task SetTitleAsync(string title);
 

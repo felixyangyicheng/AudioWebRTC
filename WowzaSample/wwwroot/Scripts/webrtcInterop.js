@@ -137,18 +137,124 @@ function bindChatChannel(partnerId, channel) {
         return out;
     };
     channel.onopen = () => {
+        // R4 E2EE: handshake starts at OPEN (k-frames sent while "connecting"
+        // are silently dropped); both sides fire it, the shares cross, each
+        // derives the same AES-GCM key. Unauthenticated ECDH = demo-grade.
+        startChatCrypto(partnerId);
         const queued = state.chatQueue[partnerId];
         delete state.chatQueue[partnerId];
         if (queued) {
-            queued.forEach((text) => { try { channel.send(text); } catch (e) { /* ignore */ } });
+            queued.forEach((text) => { try { sendChat(partnerId, text); } catch (e) { /* ignore */ } });
         }
     };
     channel.onmessage = (ev) => {
-        if (state.dotNetRef) {
-            state.dotNetRef.invokeMethodAsync("OnChat", partnerId, String(ev.data));
-        }
+        handleChatMessage(partnerId, String(ev.data));
     };
     channel.onclose = () => { delete state.channels[partnerId]; };
+}
+
+/* ── R4 chat E2EE ─────────────────────────────────────────────────────────
+ * Frame vocabulary on the "chat" DataChannel (all human text is prefix-free):
+ *   k<b64>   ECDH public key share (sent by both sides on open)
+ *   ok                both keys derived → encryption engaged
+ *   e<b64 iv|ct> AES-GCM encrypted chat line
+ *   typing        #12 hint (always cleartext, freshness-only)
+ * Pre-key human lines travel as plaintext; the transition is seamless.
+ * ------------------------------------------------------------------------ */
+const CRYPT_PREFIX = "";
+const HKDF_INFO = "audiorrtc-chat-v1";
+const cryptoStates = {}; // partnerId -> { priv, pubB64, theirPubB64, key, notified }
+
+function toB64(buf) {
+    return btoa(String.fromCharCode(...new Uint8Array(buf)));
+}
+function fromB64(s) {
+    return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+
+async function startChatCrypto(partnerId) {
+    try {
+        if (!window.crypto || !crypto.subtle) return; // insecure ctx → plaintext mode
+        const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]);
+        const rawPub = await crypto.subtle.exportKey("raw", pair.publicKey);
+        const st = cryptoStates[partnerId] = cryptoStates[partnerId] || {};
+        st.priv = pair.privateKey; // the PAIR is not a CryptoKey — store privateKey
+        st.pubB64 = toB64(rawPub);
+        sendControl(partnerId, "k" + st.pubB64);
+        console.info("Chat E2EE: share sent for " + partnerId);
+        // the peer's share may have arrived while this keypair was generating
+        await deriveKey(partnerId);
+    } catch (e) {
+        // WebCrypto unavailable — stay in plaintext mode
+    }
+}
+
+function sendControl(partnerId, body) {
+    const ch = state.channels[partnerId];
+    if (ch && ch.readyState === "open") {
+        try { ch.send(CRYPT_PREFIX + body); } catch (e) { /* ignore */ }
+    }
+}
+
+async function deriveKey(partnerId) {
+    const st = cryptoStates[partnerId];
+    if (!st || !st.priv || !st.theirPubB64 || st.key) return;
+    try {
+        const theirPub = await crypto.subtle.importKey(
+            "raw", fromB64(st.theirPubB64), { name: "ECDH", namedCurve: "P-256" }, false, []);
+        const bits = await crypto.subtle.deriveBits({ name: "ECDH", public: theirPub }, st.priv, 256);
+        const hkdf = await crypto.subtle.importKey("raw", bits, "HKDF", false, ["deriveKey"]);
+        st.key = await crypto.subtle.deriveKey(
+            { name: "HKDF", hash: "SHA-256", salt: new Uint8Array(32), info: new TextEncoder().encode(HKDF_INFO) },
+            hkdf, { name: "AES-GCM", length: 128 }, false, ["encrypt", "decrypt"]);
+        sendControl(partnerId, "ok");
+        notifyCryptoState(partnerId, true);
+        console.info("Chat E2EE: key derived for " + partnerId);
+    } catch (e) {
+        console.warn("Chat E2EE derivation failed for " + partnerId, e);
+    }
+}
+
+function notifyCryptoState(partnerId, on) {
+    const st = cryptoStates[partnerId];
+    if (st && st.notified !== on) {
+        st.notified = on;
+        if (state.dotNetRef) {
+            try { state.dotNetRef.invokeMethodAsync("OnChatCrypto", partnerId, on); } catch (e) { /* disposed */ }
+        }
+    }
+}
+
+async function handleChatMessage(partnerId, data) {
+    if (data.startsWith(CRYPT_PREFIX)) {
+        const body = data.slice(1);
+        if (body.startsWith("k")) {
+            const st = cryptoStates[partnerId] = cryptoStates[partnerId] || {};
+            st.theirPubB64 = body.slice(1);
+            console.info("Chat E2EE: share received from " + partnerId);
+            await deriveKey(partnerId);
+        } else if (body.startsWith("ok")) {
+            console.info("Chat E2EE: peer confirmed for " + partnerId);
+            notifyCryptoState(partnerId, true);
+        } else if (body.startsWith("e")) {
+            const st = cryptoStates[partnerId];
+            if (!st || !st.key) return; // cannot decrypt → drop (never show garbage)
+            try {
+                const packed = fromB64(body.slice(1));
+                const plain = await crypto.subtle.decrypt(
+                    { name: "AES-GCM", iv: packed.slice(0, 12) }, st.key, packed.slice(12));
+                if (state.dotNetRef) {
+                    state.dotNetRef.invokeMethodAsync("OnChat", partnerId, new TextDecoder().decode(plain));
+                }
+            } catch (e) {
+                console.warn("Chat E2EE: undecryptable frame dropped", e);
+            }
+        }
+        return;
+    }
+    if (state.dotNetRef) {
+        state.dotNetRef.invokeMethodAsync("OnChat", partnerId, data);
+    }
 }
 
 // N11: peer ICE config. When appConfig.turnApi is set, ephemeral HMAC TURN
@@ -556,10 +662,26 @@ export async function createPeerConnection(partnerId, polite) {
 }
 
 /** Send a chat line to one partner over its DataChannel; false if not open. */
-export function sendChat(partnerId, text) {
+export async function sendChat(partnerId, text) {
     const ch = state.channels[partnerId];
+    const st = cryptoStates[partnerId];
     if (ch && ch.readyState === "open") {
-        ch.send(text);
+        if (st && st.key) {
+            // R4 E2EE: AES-GCM with a fresh 12-byte IV per line
+            try {
+                const iv = crypto.getRandomValues(new Uint8Array(12));
+                const ct = await crypto.subtle.encrypt(
+                    { name: "AES-GCM", iv }, st.key, new TextEncoder().encode(text));
+                const packed = new Uint8Array(iv.length + ct.byteLength);
+                packed.set(iv, 0);
+                packed.set(new Uint8Array(ct), iv.length);
+                ch.send(CRYPT_PREFIX + "e" + toB64(packed));
+            } catch (e) {
+                ch.send(text); // fall back rather than drop the line
+            }
+        } else {
+            ch.send(text);
+        }
         return true;
     }
     if (ch && ch.readyState === "connecting") {
@@ -838,6 +960,7 @@ export function closeConnection(partnerId) {
     delete state.channels[partnerId];
     delete state.lastStats[partnerId];
     delete state.pendingTracks[partnerId];
+    delete cryptoStates[partnerId]; // R4 E2EE
     delete remoteTaps[partnerId]; // #11
     if (Object.keys(state.pendingTracks).length === 0 && trackObserver) {
         trackObserver.disconnect();

@@ -593,6 +593,27 @@ public class CallSessionTests
     }
 
     [Fact]
+    public async Task ChatCryptoState_TracksEngagedLegs()
+    {
+        var (session, media, signaling, _) = CreateSession();
+        await using (session)
+        {
+            await session.StartAsync("/hub", "alice");
+            await session.CallAsync(Peer());
+            await signaling.RaiseAccepted(Peer());
+
+            media.RaiseChatCrypto(PeerId, true); // R4
+            Assert.Equal(1, session.EncryptedPeerCount);
+
+            media.RaiseChatCrypto(PeerId, true); // idempotent
+            Assert.Equal(1, session.EncryptedPeerCount);
+
+            media.RaiseChatCrypto(PeerId, false);
+            Assert.Equal(0, session.EncryptedPeerCount);
+        }
+    }
+
+    [Fact]
     public async Task Hotkeys_MuteTogglesAndHangUpEndsCall()
     {
         var (session, media, signaling, _) = CreateSession();

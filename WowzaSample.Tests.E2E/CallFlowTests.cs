@@ -202,6 +202,12 @@ public class CallFlowTests
                 throw;
             }
 
+            // R4 E2EE: both clients negotiated the ECDH+AES-GCM chat key
+            // (frames after this point are ciphertext on the wire; the UI
+            // shows the lock once engaged).
+            await alice.WaitForSelectorAsync(".chat-secure", new() { Timeout = 20_000 });
+            await bob.WaitForSelectorAsync(".chat-secure", new() { Timeout = 20_000 });
+
             // N6: a quality row with a measured RTT appears once ICE is up.
             await alice.Locator(".quality-row", new() { HasText = "ms" })
                 .First.WaitForAsync(new() { Timeout = 30_000 });

@@ -70,6 +70,10 @@ public sealed class CallSession : IAsyncDisposable
     public IReadOnlyList<ChatLine> Chat { get; private set; } = [];
     public event Func<ChatLine, Task>? ChatReceived;
 
+    // R4 E2EE: legs whose chat channel has an established ECDH/AES-GCM key.
+    private readonly HashSet<string> _encryptedPeers = [];
+    public int EncryptedPeerCount => _encryptedPeers.Count;
+
     // #12: "X is typing…" hint (control frame on the chat channel; cleared
     // after a short quiet period).
     public string? TypingPartner { get; private set; }
@@ -426,6 +430,21 @@ public sealed class CallSession : IAsyncDisposable
                     await HangUpAsync();
                     break;
             }
+        };
+
+        // R4 E2EE: bridge handshakes flip per-leg encryption state.
+        _media.OnChatCrypto += (partnerId, engaged) =>
+        {
+            if (engaged)
+            {
+                _encryptedPeers.Add(partnerId);
+            }
+            else
+            {
+                _encryptedPeers.Remove(partnerId);
+            }
+
+            Notify();
         };
 
         // WHIP publishes that die inside the bridge (ICE failure, ingest went
@@ -860,6 +879,7 @@ public sealed class CallSession : IAsyncDisposable
         RtcConnected = false;
         CallStartUtc = null;
         _peerPolite.Clear();
+        _encryptedPeers.Clear(); // R4
         Quality = [];
         MicLevel = 0;
         StopQualityPolling();

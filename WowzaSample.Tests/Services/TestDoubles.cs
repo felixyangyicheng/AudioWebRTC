@@ -18,8 +18,10 @@ internal sealed class FakeMedia : IMediaBridge
     public event Func<string, string, Task>? OnLocalDescription;
     public event Func<string, string, Task>? OnChat;
     public event Action<string>? OnHotkey;
+    public event Action<string, bool>? OnChatCrypto;
 
     public void RaiseHotkey(string key) => OnHotkey?.Invoke(key);
+    public void RaiseChatCrypto(string partnerId, bool engaged) => OnChatCrypto?.Invoke(partnerId, engaged);
 
     public Task InitializeAsync() { Calls.Add("init"); return Task.CompletedTask; }
 

@@ -203,7 +203,14 @@
         @if (Session.Phase == CallPhase.InCall)
         {
             <div class="well chat-panel">
-                <h5>@(UiText.T("ui_chat"))</h5>
+                <h5>
+                    @(UiText.T("ui_chat"))
+                    @if (Session.EncryptedPeerCount > 0)
+                    {
+                        @* R4 E2EE: at least one leg negotiated ECDH+AES-GCM *@
+                        <span class="chat-secure" title="@UiText.T("ui_e2ee")">🔒</span>
+                    }
+                </h5>
                 <div class="chat-log" role="log" aria-live="polite">
                     @foreach (var line in Session.Chat)
                     {

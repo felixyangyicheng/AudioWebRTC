@@ -152,6 +152,12 @@ public class WebRTCService : IMediaBridge
     [JSInvokable("OnHotkey")]
     public void OnHotkeyFromJS(string key) => OnHotkey?.Invoke(key);
 
+    /// <summary>R4 E2EE: the bridge reports a leg's crypto state.</summary>
+    public event Action<string, bool>? OnChatCrypto;
+
+    [JSInvokable("OnChatCrypto")]
+    public void OnChatCryptoFromJS(string partnerId, bool engaged) => OnChatCrypto?.Invoke(partnerId, engaged);
+
     // ── C1: chat DataChannel ──
 
     /// <summary>Fires when a chat line arrives from a partner.</summary>

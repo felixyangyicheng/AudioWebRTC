@@ -22,8 +22,8 @@ public static class UiText
         => (IsChinese && Zh.TryGetValue(key, out var zh) ? zh : null)
          ?? (En.TryGetValue(key, out var en) ? en : key);
 
-    /// <summary>Translate + format ({0} placeholders).</summary>
-    public static string F(string key, params object[] args)
+    /// <summary>Translate + format ({0} placeholders; null args render empty).</summary>
+    public static string F(string key, params object?[] args)
         => string.Format(T(key), args);
 
     /// <summary>Resolve "auto"/raw Accept-Language to a supported tag.</summary>
@@ -90,6 +90,7 @@ public static class UiText
         ["ui_this_browser"] = "(this browser)",
         ["ui_more_users"] = "+{0} more users (dial them from a quieter room)",
         ["ui_chat"] = "Chat",
+        ["ui_e2ee"] = "End-to-end encrypted (unauthenticated ECDH - demo grade)",
         ["ui_typing"] = "is typing…",
         ["ui_chat_placeholder"] = "Type a message…",
         ["ui_send"] = "Send",
@@ -163,6 +164,7 @@ public static class UiText
         ["ui_this_browser"] = "（本浏览器）",
         ["ui_more_users"] = "另有 {0} 名用户（换个空闲房间拨打）",
         ["ui_chat"] = "聊天",
+        ["ui_e2ee"] = "端到端加密（未认证 ECDH，演示级）",
         ["ui_typing"] = "正在输入…",
         ["ui_chat_placeholder"] = "输入消息…",
         ["ui_send"] = "发送",

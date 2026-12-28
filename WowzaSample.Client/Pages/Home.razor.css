@@ -114,6 +114,7 @@
 .chat-panel { margin-top: 12px; }
 
 .typing-hint { color: #777; font-size: 12px; margin-top: 4px; }
+.chat-secure { margin-left: 6px; font-size: 13px; }
 
 .chat-log {
     max-height: 220px;
