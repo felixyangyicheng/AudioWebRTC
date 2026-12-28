@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.RateLimiting;
+using WowzaSample.Hubs;
 using WowzaSample.Services;
 
 /// <summary>S2: cookie authentication for the hub and the interactive app (T5: + rate limit, antiforgery on logout, health check).</summary>
@@ -154,6 +155,19 @@ internal static partial class AppConfiguration
                 credential = cred,
                 expires = exp,
             });
+        }).RequireAuthorization();
+
+        // #16: room discovery for the join prompt (the datalist stays a hint —
+        // free text remains the source of truth). Authenticated like the hub.
+        app.MapGet("/api/rooms", async (WowzaSample.Services.ICallRegistry registry) =>
+        {
+            var users = await registry.SnapshotUsersAsync();
+            var rooms = users.Select(u => u.Room)
+                .Append(WebRTCHub.DefaultRoom)
+                .Distinct(StringComparer.Ordinal)
+                .OrderBy(r => r, StringComparer.Ordinal)
+                .ToList();
+            return Results.Json(rooms);
         }).RequireAuthorization();
 
         return app;

@@ -1,4 +1,5 @@
 @* A modal dialog for entering a username. Uses Bootstrap 3 modal via JS interop-free pure Blazor. *@
+@inject IJSRuntime JS
 
 @if (_visible)
 {
@@ -18,8 +19,15 @@
                            @onkeydown="OnKeyDown" autofocus />
                     @* N9: lobby room (default Main). *@
                     <label for="room-input" style="margin-top:10px;">Room</label>
+                    @* #16: free text + datalist of live rooms (hint, not a leash). *@
                     <input id="room-input" type="text" class="form-control" @bind="_room"
-                           maxlength="32" placeholder="Main" />
+                           maxlength="32" placeholder="Main" list="room-options" />
+                    <datalist id="room-options">
+                        @foreach (var r in _rooms)
+                        {
+                            <option value="@r"></option>
+                        }
+                    </datalist>
                 </div>
                 <div class="modal-footer">
                     <button class="btn btn-primary" @onclick="Submit" disabled="@string.IsNullOrWhiteSpace(_username)">
@@ -34,20 +42,47 @@
 @code {
     [Parameter] public bool Visible { get; set; }
 
+    /// <summary>#16: the signed-in account name, used only to pre-fill an empty display name.</summary>
+    [Parameter] public string? InitialName { get; set; }
+
     /// <summary>N9: submit carries (display name, room).</summary>
     [Parameter] public EventCallback<(string Name, string Room)> OnSubmit { get; set; }
 
     private bool _visible;
     private string _username = "";
     private string _room = "Main";
+    private List<string> _rooms = [];
 
     protected override void OnParametersSet()
     {
+        var wasVisible = _visible;
         _visible = Visible;
-        if (Visible)
+        if (Visible && (!wasVisible || string.IsNullOrEmpty(_username)))
         {
-            _username = "";
+            // #16: fresh open clears/pre-fills; a late-arriving account name only
+            // pre-fills while the user has typed nothing (never clobber input).
+            _username = InitialName?.Trim() ?? "";
         }
+    }
+
+    // #16: ask the server which rooms are alive right now (best-effort).
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender || _rooms.Count > 0)
+        {
+            return;
+        }
+
+        try
+        {
+            _rooms = await JS.InvokeAsync<List<string>>("listRooms") ?? [];
+            if (_rooms.Count > 0)
+            {
+                StateHasChanged();
+            }
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
     }
 
     private async Task OnKeyDown(KeyboardEventArgs e)

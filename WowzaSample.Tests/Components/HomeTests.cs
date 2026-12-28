@@ -18,6 +18,13 @@ public class HomeTests : TestContext
     private const string MyId = "conn-me";
     private const string PeerId = "conn-peer";
 
+    public HomeTests()
+    {
+        // #16: the shell now reads appConfig.account + /api/rooms through small
+        // JS helpers; these accessors are behaviorally irrelevant to the tests.
+        JSInterop.Mode = Bunit.JSRuntimeMode.Loose;
+    }
+
     private readonly FakeMedia _media = new();
     private readonly FakeSignaling _signaling = new() { MyConnectionId = MyId };
 

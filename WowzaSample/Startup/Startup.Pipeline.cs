@@ -31,7 +31,10 @@ internal static partial class AppConfiguration
             // 'unsafe-inline' for scripts — a injected <script> now needs either
             // the nonce or an exact hash to execute. MainLayout reads the nonce
             // from HttpContext.Items.
-            var nonce = Convert.ToBase64String(
+            // hex (not base64): Razor attribute-encodes '+' ('&#x2B;'), which
+            // browsers decode back but naive CSP audits trip over. 128-bit hex
+            // nonce is HTML/CSP/attribute safe everywhere.
+            var nonce = Convert.ToHexString(
                 System.Security.Cryptography.RandomNumberGenerator.GetBytes(16));
             http.Items["csp-nonce"] = nonce;
 

@@ -12,7 +12,7 @@
 @inject IJSRuntime JS
 
 @* ═══════════════════════════ Dialogs ═══════════════════════════ *@
-<UserNamePrompt Visible="_showNamePrompt" OnSubmit="OnNameSubmitted" />
+<UserNamePrompt Visible="_showNamePrompt" InitialName="_accountName" OnSubmit="OnNameSubmitted" />
 <IncomingCallDialog Visible="_showIncomingDialog" CallerName="@_incomingCallerName" OnResult="OnCallAnswer" />
 <ToastContainer />
 
@@ -291,6 +291,26 @@
         _onChanged = () => _ = OnSessionChangedAsync();
         Session.Changed += _onChanged;
         Session.IncomingCallReceived += OnIncomingCallReceived;
+    }
+
+    // #16: the signed-in account (from server-rendered appConfig) pre-fills the
+    // display name once; the user may still type anything.
+    private string? _accountName;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!firstRender)
+        {
+            return;
+        }
+
+        try
+        {
+            _accountName = await JS.InvokeAsync<string>("getConfig", "account");
+            StateHasChanged();
+        }
+        catch (Microsoft.JSInterop.JSDisconnectedException) { }
+        catch (OperationCanceledException) { }
     }
 
     private Action? _onChanged;

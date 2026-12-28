@@ -125,6 +125,10 @@ public class WebApiTests : IClassFixture<AppFactory>
         Assert.Equal(System.Net.HttpStatusCode.OK, home.StatusCode);
         var body = await home.Content.ReadAsStringAsync();
         Assert.Contains("Signed in as", body); // server-rendered identity from the cookie
+
+        // #16: room discovery API feeds the join prompt's datalist
+        var rooms = await client.GetStringAsync("/api/rooms");
+        Assert.Contains("Main", rooms);
     }
 
     [Fact]

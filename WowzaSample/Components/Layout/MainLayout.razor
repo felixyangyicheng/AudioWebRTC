@@ -64,8 +64,23 @@
         turnApi: @((MarkupString)TurnApiJson),
         // C16: true when hub state is Redis-backed — only then do entity TTLs
         // exist and the 20 s Touch heartbeat means anything.
-        distributed: @((MarkupString)JsonSerializer.Serialize(Distributed))
+        distributed: @((MarkupString)JsonSerializer.Serialize(Distributed)),
+        // #16: the signed-in ACCOUNT (join prompt pre-fill; display names stay free text)
+        account: @((MarkupString)JsonSerializer.Serialize(Account))
     };
+
+    // #16: room discovery for the join prompt (authenticated JSON list).
+    window.listRooms = async function () {
+        try {
+            var r = await fetch("/api/rooms", { credentials: "same-origin" });
+            return r.ok ? await r.json() : [];
+        } catch (e) {
+            return [];
+        }
+    };
+
+    // #16: safe accessor for window.appConfig values (no eval under CSP).
+    window.getConfig = function (key) { return (window.appConfig || {})[key] ?? null; };
 </script>
 
 @* ToastContainer lives inside Home (client-rendered boundary, P16) so its
