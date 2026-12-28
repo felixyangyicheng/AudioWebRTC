@@ -26,6 +26,27 @@ public sealed class WebAppFixture : IAsyncLifetime
             return;
         }
 
+        await StartAppAsync();
+    }
+
+    /// <summary>#20: kill the app mid-test and bring it back (Data Protection
+    /// keys are machine-ephemeral, so old auth cookies die with the process —
+    /// exactly the deploy scenario the browser must survive).</summary>
+    public async Task RestartAppAsync()
+    {
+        if (_app is { HasExited: false })
+        {
+            _app.Kill(entireProcessTree: true);
+            _app.WaitForExit();
+        }
+        _app?.Dispose();
+        _app = null;
+
+        await StartAppAsync();
+    }
+
+    private async Task StartAppAsync()
+    {
         var repoRoot = FindRepoRoot();
         var start = new ProcessStartInfo
         {

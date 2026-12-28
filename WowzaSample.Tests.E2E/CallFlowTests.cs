@@ -1,4 +1,5 @@
 using Microsoft.Playwright;
+using System.Text.Json;
 
 using Xunit;
 using Xunit.Abstractions;
@@ -396,6 +397,151 @@ public class CallFlowTests
 
             await bob.Locator(".chat-history .chat-body", new() { HasText = "persist me" })
                 .First.WaitForAsync(new() { Timeout = 20_000 });
+
+            Assert.Empty(errors);
+        }
+        finally
+        {
+            if (errors.Count > 0)
+            {
+                _output.WriteLine("PAGE ERRORS: " + string.Join(" | ", errors));
+            }
+            await ExportTracesAsync(); // N4
+            await browser.CloseAsync();
+            playwright.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task LeaveLobby_AndRejoin_WorksOnTheSamePage()
+    {
+        if (!WebAppFixture.Enabled)
+        {
+            _output.WriteLine($"{WebAppFixture.EnvFlag}=1 not set; E2E skipped.");
+            return;
+        }
+
+        var (playwright, browser) = await LaunchBrowserAsync();
+        var errors = new List<string>();
+        try
+        {
+            var alice = await SignInAsync(browser, "alice", errors);
+            await JoinLobbyAsync(alice, "Alice");
+
+            // E26: leave = stop the browser connection + free the mic; the
+            // name prompt returns and a re-join must reconnect cleanly
+            // (the bridge is restarted on the SAME dotNetRef).
+            await alice.GetByRole(AriaRole.Button, new() { Name = "Leave Lobby" }).ClickAsync();
+            await alice.Locator("h4", new() { HasTextString = "Welcome to WebRTC Audio Caller" })
+                .WaitForAsync(new() { Timeout = 10_000 });
+
+            await alice.Locator("input[placeholder='Your name']").FillAsync("Alice");
+            await alice.GetByRole(AriaRole.Button, new() { Name = "Join" }).ClickAsync();
+            await alice.Locator(".connection-bar.connected").WaitForAsync(new() { Timeout = 30_000 });
+
+            // #16: the room field carries a datalist fed by GET /api/rooms
+            await alice.WaitForSelectorAsync("datalist#room-options option");
+
+            Assert.Empty(errors);
+        }
+        finally
+        {
+            if (errors.Count > 0)
+            {
+                _output.WriteLine("PAGE ERRORS: " + string.Join(" | ", errors));
+            }
+            await ExportTracesAsync(); // N4
+            await browser.CloseAsync();
+            playwright.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task TurnRest_IssuesEphemeralCredentials()
+    {
+        if (!WebAppFixture.Enabled || Environment.GetEnvironmentVariable("E2E_TURN") != "1")
+        {
+            _output.WriteLine("E2E_TURN=1 not set (CI turn-rest leg only); skipped.");
+            return;
+        }
+
+        var (playwright, browser) = await LaunchBrowserAsync();
+        var errors = new List<string>();
+        try
+        {
+            var alice = await SignInAsync(browser, "alice", errors);
+            await JoinLobbyAsync(alice, "Alice");
+
+            // N11: the signed-in page can mint RFC 9304 credentials…
+            var json = await alice.EvaluateAsync<JsonElement>(
+                "async () => await (await fetch('/api/turn-credentials', { credentials: 'same-origin' })).json()");
+            var username = json.GetProperty("username").GetString();
+            Assert.NotNull(username);
+            Assert.Contains(":", username); // "<expires>:<who>"
+            Assert.False(string.IsNullOrWhiteSpace(json.GetProperty("credential").GetString()));
+            Assert.True(json.GetProperty("expires").GetInt64() > DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            Assert.Contains("turn:", json.GetProperty("urls").GetString());
+
+            Assert.Empty(errors);
+        }
+        finally
+        {
+            if (errors.Count > 0)
+            {
+                _output.WriteLine("PAGE ERRORS: " + string.Join(" | ", errors));
+            }
+            await ExportTracesAsync(); // N4
+            await browser.CloseAsync();
+            playwright.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task ServerRestart_ClientsRecoverWithFreshSignIn()
+    {
+        if (!WebAppFixture.Enabled)
+        {
+            _output.WriteLine($"{WebAppFixture.EnvFlag}=1 not set; E2E skipped.");
+            return;
+        }
+
+        var (playwright, browser) = await LaunchBrowserAsync();
+        var errors = new List<string>();
+        try
+        {
+            var alice = await SignInAsync(browser, "alice", errors);
+            var bob = await SignInAsync(browser, "bob", errors);
+            await JoinLobbyAsync(alice, "Alice");
+            await JoinLobbyAsync(bob, "Bob");
+            await alice.Locator("button[aria-label='Call Bob']").WaitForAsync(new() { Timeout = 20_000 });
+            await alice.Locator("button[aria-label='Call Bob']").ClickAsync();
+            await bob.Locator("div[role='dialog'][aria-label='Incoming call']").WaitForAsync(new() { Timeout = 20_000 });
+            await bob.GetByRole(AriaRole.Button, new() { Name = "Accept" }).ClickAsync();
+            await bob.Locator(".call-timer").WaitForAsync(new() { Timeout = 20_000 });
+
+            // #20: deploy scenario — kill the app mid-call, bring it back.
+            // Data Protection keys are process-ephemeral, so the auth cookies
+            // died with the old process; a reload must land on the login page
+            // and a fresh sign-in must rebuild the whole lobby.
+            await _app.RestartAppAsync();
+            await Task.Delay(4000); // let the WS churn settle
+
+            foreach (var (page, who) in new[] { (alice, "alice"), (bob, "bob") })
+            {
+                await page.ReloadAsync();
+                await page.GetByRole(AriaRole.Button, new() { Name = "Sign in" })
+                    .WaitForAsync(new() { Timeout = 45_000 });
+                await page.Locator("#username").FillAsync(who);
+                await page.GetByRole(AriaRole.Button, new() { Name = "Sign in" }).ClickAsync();
+                await page.WaitForURLAsync(WebAppFixture.Url + "/");
+                await page.Locator("h4", new() { HasTextString = "Welcome to WebRTC Audio Caller" })
+                    .WaitForAsync(new() { Timeout = 45_000 });
+            }
+
+            await JoinLobbyAsync(alice, "Alice");
+            await JoinLobbyAsync(bob, "Bob");
+            await alice.Locator("button[aria-label='Call Bob']").WaitForAsync(new() { Timeout = 20_000 });
+            await bob.Locator("button[aria-label='Call Alice']").WaitForAsync(new() { Timeout = 20_000 });
 
             Assert.Empty(errors);
         }

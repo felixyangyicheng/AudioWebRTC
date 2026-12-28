@@ -32,11 +32,12 @@ public sealed class CallSession : IAsyncDisposable
     // indicator lit even when disconnected). Released when the transport dies
     // for good; lazily re-acquired on the next dial/accept.
     private bool _micLive;
-    private CancellationTokenSource? _ringCts;
+    // #26: timeout + polling mechanics live in small dedicated helpers.
+    private readonly TimeoutGuard _ringGuard = new();
     // FIX (R3 symmetry): the CALLER had a 30 s auto-recover, but an ignored
     // INCOMING call left the dialog + ringing loop hanging indefinitely (the
     // caller's own timeout never notifies the callee — it is not in a call).
-    private CancellationTokenSource? _incomingCts;
+    private readonly TimeoutGuard _incomingGuard = new();
     private readonly TimeSpan _ringTimeout;
     // T1/M2: our perfect-negotiation role per partner (true = polite).
     // Recorded when the call direction is decided — BEFORE any signal can
@@ -87,7 +88,8 @@ public sealed class CallSession : IAsyncDisposable
     public IReadOnlyList<PeerQuality> Quality { get; private set; } = [];
     /// <summary>#11: local microphone level 0..1, refreshed with the quality poll.</summary>
     public double MicLevel { get; private set; }
-    private CancellationTokenSource? _qualityCts;
+    private QualityMonitor? _quality;
+    private bool _qualityHooked;
     /// <summary>UTC instant the active call started (null when idle). The 1s
     /// duration ticker lives in the CallTimer component so ticking never
     /// re-renders the whole page over the circuit.</summary>
@@ -765,74 +767,26 @@ public sealed class CallSession : IAsyncDisposable
         return _media.CreatePeerConnectionAsync(partnerId, polite);
     }
 
+    // #26: the polling mechanics (C15 single hop, typed parsing) live in
+    // QualityMonitor; the session only re-projects each report into UI state.
     private void StartQualityPolling()
     {
-        if (_qualityCts is not null)
+        _quality ??= new QualityMonitor(_media, () => Partners.Select(p => p.ConnectionId).ToList());
+        if (!_qualityHooked)
         {
-            return;
-        }
-
-        _qualityCts = new CancellationTokenSource();
-        _ = RunQualityPollingAsync(_qualityCts.Token);
-    }
-
-    private void StopQualityPolling()
-    {
-        _qualityCts?.Cancel();
-        _qualityCts?.Dispose();
-        _qualityCts = null;
-    }
-
-    private async Task RunQualityPollingAsync(CancellationToken ct)
-    {
-        try
-        {
-            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(5));
-            while (await timer.WaitForNextTickAsync(ct))
+            _qualityHooked = true;
+            _quality.Report += (rows, mic) =>
             {
-                // C15: ONE bridge hop per poll for the whole conference.
-                var ids = Partners.Select(p => p.ConnectionId).ToList();
-                var list = new List<PeerQuality>();
-                double mic = 0;
-                if (ParseStats(await _media.GetPeerStatsAllJsonAsync(JsonSerializer.Serialize(ids))) is { } report)
-                {
-                    mic = report.MicLevel;
-                    foreach (var e in report.Entries)
-                    {
-                        list.Add(new PeerQuality(e.PartnerId, e.RttMs, Math.Round(e.LossPct, 1), e.Kbps, e.JitterMs, e.Level));
-                    }
-                }
-
-                Quality = list;
+                Quality = rows;
                 MicLevel = mic;
                 Notify();
-            }
+            };
         }
-        catch (OperationCanceledException)
-        {
-            // polling stopped with the call
-        }
+
+        _quality.Start();
     }
 
-    /// <summary>Typed bridge contract for the peerStats payload (JS↔C# wire shape).</summary>
-    private static readonly JsonSerializerOptions StatsOpts = new(JsonSerializerDefaults.Web);
-
-    private static PeerStatsReport? ParseStats(string? json)
-    {
-        if (json is null)
-        {
-            return null;
-        }
-
-        try
-        {
-            return JsonSerializer.Deserialize<PeerStatsReport>(json, StatsOpts);
-        }
-        catch (JsonException)
-        {
-            return null; // malformed stats frame — skip this sample
-        }
-    }
+    private void StopQualityPolling() => _quality?.Stop();
 
     private void OnTransportLost(string message, TransportState state)
     {
@@ -911,67 +865,28 @@ public sealed class CallSession : IAsyncDisposable
         StopQualityPolling();
     }
 
-    private void StartRingTimeout()
+    // #26: TimeoutGuard owns the token plumbing for both R3/A2 alarms.
+    private void StartRingTimeout() => _ringGuard.Restart(_ringTimeout, async () =>
     {
-        CancelRingTimeout();
-        _ringCts = new CancellationTokenSource();
-        _ = RunRingTimeoutAsync(_ringCts.Token);
-    }
-
-    private void CancelRingTimeout()
-    {
-        _ringCts?.Cancel();
-        _ringCts?.Dispose();
-        _ringCts = null;
-    }
-
-    private void StartIncomingTimeout()
-    {
-        CancelIncomingTimeout();
-        _incomingCts = new CancellationTokenSource();
-        _ = RunIncomingTimeoutAsync(_incomingCts.Token);
-    }
-
-    private void CancelIncomingTimeout()
-    {
-        _incomingCts?.Cancel();
-        _incomingCts?.Dispose();
-        _incomingCts = null;
-    }
-
-    private async Task RunIncomingTimeoutAsync(CancellationToken ct)
-    {
-        try
+        if (Phase == CallPhase.Calling)
         {
-            await Task.Delay(_ringTimeout, ct);
-            if (_incomingCaller is { } caller)
-            {
-                _toast.ShowWarning($"Incoming call from {caller.Username} timed out — auto-declined.");
-                await DeclineIncomingAsync();
-            }
+            _toast.ShowWarning($"{Partner?.Username} did not answer.");
+            await HangUpAsync();
         }
-        catch (OperationCanceledException)
-        {
-            // answered / declined in time
-        }
-    }
+    });
 
-    private async Task RunRingTimeoutAsync(CancellationToken ct)
+    private void CancelRingTimeout() => _ringGuard.Cancel();
+
+    private void StartIncomingTimeout() => _incomingGuard.Restart(_ringTimeout, async () =>
     {
-        try
+        if (_incomingCaller is { } caller)
         {
-            await Task.Delay(_ringTimeout, ct);
-            if (Phase == CallPhase.Calling)
-            {
-                _toast.ShowWarning($"{Partner?.Username} did not answer.");
-                await HangUpAsync();
-            }
+            _toast.ShowWarning($"Incoming call from {caller.Username} timed out — auto-declined.");
+            await DeclineIncomingAsync();
         }
-        catch (OperationCanceledException)
-        {
-            // Answered / declined / ended in time.
-        }
-    }
+    });
+
+    private void CancelIncomingTimeout() => _incomingGuard.Cancel();
 
     private void SetTransport(TransportState state, string message)
     {
