@@ -343,7 +343,16 @@ export async function getUserMedia() {
         return label;
     } catch (err) {
         console.error("WebRTC: getUserMedia error", err);
-        throw new Error(err.message || JSON.stringify(err));
+        // #14: raw DOMException names are useless to users — map the causes.
+        const friendly = {
+            NotAllowedError: "Microphone permission was denied — allow it in the address bar and retry.",
+            NotFoundError: "No microphone found — plug one in (or check Bluetooth profile) and retry.",
+            NotReadableError: "The microphone is busy or unreadable — close other apps using it and retry.",
+            OverconstrainedError: "No microphone matches the requested settings.",
+            AbortError: "Microphone capture was aborted.",
+            SecurityError: "Microphone needs a secure (HTTPS) page.",
+        }[err && err.name];
+        throw new Error(friendly || (err && err.message) || String(err));
     }
 }
 
