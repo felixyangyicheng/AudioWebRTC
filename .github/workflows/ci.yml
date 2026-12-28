@@ -5,9 +5,15 @@ on:
     branches: [master]
   pull_request:
 
+# #23: one in-flight run per ref; never let a stuck job burn the whole budget.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     # N12: two legs — the default in-process registry, and one where the REAL
     # app (E2E + smoke) runs on the distributed RedisCallRegistry. Unit Redis
@@ -20,6 +26,11 @@ jobs:
           - backend: in-proc
           - backend: redis
             signalr-redis: "localhost:6379,abortConnect=false"
+          # #19: TURN REST leg — the REAL app issues ephemeral HMAC creds and
+          # the E2E page verifies + consumes them (E2E_TURN arms the assert).
+          - backend: turn-rest
+            turn-key: "ci-turn-secret"
+            turn-urls: "turn:127.0.0.1:3478?transport=udp"
 
     name: build-test (${{ matrix.backend }})
 
@@ -56,6 +67,14 @@ jobs:
         with:
           dotnet-version: '11.0.x'
 
+      # #23: NuGet cache keyed on the CPM manifest
+      - name: Cache NuGet packages
+        uses: actions/cache@v4
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('**/*.csproj', 'Directory.Packages.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+
       - name: Install wasm-tools workload
         run: dotnet workload install wasm-tools
 
@@ -79,6 +98,9 @@ jobs:
         env:
           E2E_ENABLED: "1"
           SignalR__Redis: ${{ matrix['signalr-redis'] }}
+          Turn__ApiKey: ${{ matrix['turn-key'] }}
+          Turn__Urls: ${{ matrix['turn-urls'] }}
+          E2E_TURN: ${{ matrix.backend == 'turn-rest' && '1' || '' }}
         run: dotnet test WowzaSample.Tests.E2E -c Release --no-build --nologo --retry 2
 
       - name: Upload E2E traces (N4)
