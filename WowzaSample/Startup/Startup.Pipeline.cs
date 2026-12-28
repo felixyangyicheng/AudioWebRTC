@@ -14,6 +14,14 @@ internal static partial class AppConfiguration
         // exfiltration hole). Same-origin fetches (turn-credentials, antiforgery)
         // ride on 'self'; W1 adds the configured Wowza WHIP ingest origin.
         var ingestOrigin = IngestOrigin(app.Configuration["Wowza:IngestUrl"]);
+
+        // #6: capability + referrer policy ride the same per-request middleware.
+        // Permissions-Policy states what the app does NOT use (camera!) and
+        // scopes what it does (mic / display-capture / autoplay to this origin —
+        // autoplay is needed for the ringing audio/video lanes).
+        const string PermissionsPolicy =
+            "camera=(), microphone=(self), display-capture=(self), autoplay=(self), geolocation=(), fullscreen=(self)";
+
         app.Use(async (http, next) =>
         {
             var host = http.Request.Host.ToString();
@@ -25,6 +33,8 @@ internal static partial class AppConfiguration
                 "font-src 'self' data:; " +
                 $"connect-src 'self' ws://{host} wss://{host}{ingestOrigin}; " +
                 "frame-ancestors 'none'; base-uri 'self'; form-action 'self'";
+            http.Response.Headers["Permissions-Policy"] = PermissionsPolicy; // #6
+            http.Response.Headers["Referrer-Policy"] = "same-origin";        // #6
             await next();
         });
 

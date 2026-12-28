@@ -154,6 +154,11 @@ broadcast backplane AND the distributed `RedisCallRegistry` domain state (Lua-at
 compound ops + TTL self-heal, P15/C1) over ONE shared StackExchange.Redis multiplexer.
 Unset = in-process `CallRegistry` + single-instance broadcast.
 
+Hosting note (#7): the app assumes **same-origin** hosting (page, hub and WebSocket
+share one host; the auth cookie stays `SameSite=Lax`, which browsers do NOT send on
+cross-site WebSocket handshakes). If you must split origins, set `Auth:CookieSameSite`
+to `None` (Secure is then forced) and list the frontend origin in `Cors:AllowedOrigins`.
+
 ## Tech Stack
 
 | Layer | Technology |

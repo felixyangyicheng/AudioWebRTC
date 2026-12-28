@@ -37,8 +37,20 @@ internal static partial class AppConfiguration
                 o.SlidingExpiration = true;
                 o.Cookie.Name = "webrtc-demo-auth";
                 o.Cookie.HttpOnly = true;
-                o.Cookie.SameSite = SameSiteMode.Lax;
-                o.Cookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
+                // #7: SameSite is a DEPLOYMENT property. The app is same-origin
+                // (page + hub + WS all share the host) where Lax is correct and
+                // the default. Only a split-origin deployment needs None — and
+                // browsers then REQUIRE Secure (enforced below). Cross-site
+                // WebSockets do NOT carry Lax cookies, so None is mandatory
+                // there; see README "SignalR scale-out / hosting".
+                var sameSite = Enum.TryParse<SameSiteMode>(
+                    builder.Configuration["Auth:CookieSameSite"], ignoreCase: true, out var configuredMode)
+                    ? configuredMode
+                    : SameSiteMode.Lax;
+                o.Cookie.SameSite = sameSite;
+                o.Cookie.SecurePolicy = sameSite == SameSiteMode.None
+                    ? CookieSecurePolicy.Always
+                    : CookieSecurePolicy.SameAsRequest;
 
                 // S2: the SignalR hub negotiation is an XHR — a 302 to an HTML
                 // login page would just break the handshake; answer 401 instead.

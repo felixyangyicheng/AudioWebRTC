@@ -67,6 +67,12 @@ public class WebApiTests : IClassFixture<AppFactory>
 
         Assert.Contains("connect-src 'self' ws://", csp);
         Assert.DoesNotContain("ws: wss:", csp); // bare scheme wildcards re-opened exfiltration
+
+        // #6: capability + referrer headers ship on every response.
+        Assert.Equal(
+            "camera=(), microphone=(self), display-capture=(self), autoplay=(self), geolocation=(), fullscreen=(self)",
+            string.Join(",", res.Headers.GetValues("Permissions-Policy")));
+        Assert.Equal("same-origin", string.Join(",", res.Headers.GetValues("Referrer-Policy")));
     }
 
     [Fact]
